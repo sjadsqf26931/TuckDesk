@@ -1,0 +1,223 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  /* Sleek vertical scrollbar specifically for long sticky notes (in drawer & desktop) */
+  .note-scroll {
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(138, 114, 86, 0.45) transparent;
+  }
+
+  .note-scroll::-webkit-scrollbar {
+    display: block;
+    width: 6px;
+    height: 0;
+  }
+
+  .note-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .note-scroll::-webkit-scrollbar-thumb {
+    background: rgba(138, 114, 86, 0.36);
+    border-radius: 9999px;
+  }
+
+  .note-scroll::-webkit-scrollbar-thumb:hover {
+    background: rgba(118, 94, 66, 0.62);
+  }
+}
+
+/* Smooth elastic fly-in when a stashed window drops into the drawer */
+@keyframes cardFlyInRight {
+  0% {
+    opacity: 0;
+    transform: translate3d(-150px, -14px, 0) scale(1.06) rotate(-2.5deg);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(6px, 2px, 0) scale(0.99) rotate(0.8deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(var(--card-rot, 0deg));
+  }
+}
+
+@keyframes cardFlyInLeft {
+  0% {
+    opacity: 0;
+    transform: translate3d(150px, -14px, 0) scale(1.06) rotate(2.5deg);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(-6px, 2px, 0) scale(0.99) rotate(-0.8deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(var(--card-rot, 0deg));
+  }
+}
+
+.animate-fly-in-right {
+  animation: cardFlyInRight 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-fly-in-left {
+  animation: cardFlyInLeft 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Clean, natural Nordic light-oak drawer interior — zero harsh repeating stripes */
+.real-wood-floor {
+  background: linear-gradient(
+    165deg,
+    #f3ece0 0%,
+    #ede3d4 45%,
+    #e5d8c5 82%,
+    #dcd0bc 100%
+  );
+  box-shadow:
+    inset 0 16px 24px -10px rgba(92, 72, 48, 0.22),
+    inset 0 -18px 26px -10px rgba(84, 64, 42, 0.28),
+    inset 14px 0 22px -10px rgba(88, 68, 45, 0.22),
+    inset -8px 0 16px -8px rgba(88, 68, 45, 0.14);
+}
+
+/* Natural light white-oak top & bottom drawer box walls */
+.real-wood-wall-top {
+  background: linear-gradient(
+    180deg,
+    #f2e8d9 0%,
+    #e5d5be 48%,
+    #d2bea2 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 253, 248, 0.8),
+    0 3px 8px rgba(74, 56, 36, 0.18);
+}
+
+.real-wood-wall-bottom {
+  background: linear-gradient(
+    0deg,
+    #d4bfa2 0%,
+    #c4ac8c 55%,
+    #b29876 100%
+  );
+  box-shadow:
+    inset 0 -1px 0 rgba(246, 236, 220, 0.45),
+    0 -3px 10px rgba(68, 50, 30, 0.22);
+}
+
+/* Full-height refined oak front faceplate */
+.real-front-plate-right {
+  background: linear-gradient(
+    90deg,
+    #b69b78 0%,
+    #ccb391 28%,
+    #dbc5a6 62%,
+    #c8ae8b 88%,
+    #a88d6a 100%
+  );
+  box-shadow:
+    -4px 0 14px rgba(52, 38, 22, 0.22),
+    3px 0 10px rgba(68, 50, 30, 0.18),
+    inset 1px 0 0 rgba(255, 250, 240, 0.55),
+    inset -1px 0 0 rgba(92, 70, 44, 0.3);
+}
+
+.real-front-plate-left {
+  background: linear-gradient(
+    270deg,
+    #b69b78 0%,
+    #ccb391 28%,
+    #dbc5a6 62%,
+    #c8ae8b 88%,
+    #a88d6a 100%
+  );
+  box-shadow:
+    4px 0 14px rgba(52, 38, 22, 0.22),
+    -3px 0 10px rgba(68, 50, 30, 0.18),
+    inset -1px 0 0 rgba(255, 250, 240, 0.55),
+    inset 1px 0 0 rgba(92, 70, 44, 0.3);
+}
+
+/* Matte obsidian-bronze exterior knob protruding from faceplate */
+.real-knob-stem {
+  background: linear-gradient(180deg, #4b4642 0%, #2b2724 60%, #1c1917 100%);
+  box-shadow: 0 2px 4px rgba(28, 22, 16, 0.35);
+}
+
+.real-knob-head {
+  background: radial-gradient(circle at 38% 30%, #635d57 0%, #322e2a 48%, #1c1917 85%, #12100e 100%);
+  box-shadow:
+    -2px 3px 8px rgba(28, 22, 16, 0.36),
+    inset 0 1px 1.5px rgba(255, 250, 244, 0.26);
+}
+
+/* Soft realistic depth shadow under the inset box (only on the box itself, never on transparent shell) */
+.real-box-shadow {
+  box-shadow:
+    0 8px 20px rgba(56, 40, 24, 0.22),
+    0 -6px 16px rgba(56, 40, 24, 0.14);
+}
+
+/* Immersive turned-oak wooden peg/marble button */
+.wood-peg-orb {
+  background: radial-gradient(
+    circle at 34% 28%,
+    #f6efe2 0%,
+    #e2d2ba 52%,
+    #c5ae8d 88%,
+    #b39976 100%
+  );
+  box-shadow:
+    1px 4px 8px rgba(78, 58, 36, 0.22),
+    inset 0 1px 1.5px rgba(255, 253, 248, 0.85),
+    inset -1px -3px 6px rgba(112, 86, 56, 0.28);
+  transition:
+    transform 400ms cubic-bezier(0.22, 1.5, 0.36, 1),
+    box-shadow 180ms ease,
+    filter 180ms ease;
+}
+
+.wood-peg-orb:hover {
+  filter: brightness(1.03);
+}
+
+.wood-peg-orb.dragging {
+  box-shadow:
+    3px 12px 18px rgba(72, 52, 32, 0.28),
+    inset 0 1px 2px rgba(255, 253, 248, 0.9),
+    inset -1px -3px 6px rgba(112, 86, 56, 0.25);
+  transition: box-shadow 120ms ease;
+}
+
+.pile-card {
+  transition:
+    transform 240ms cubic-bezier(0.34, 1.45, 0.64, 1),
+    box-shadow 180ms ease,
+    border-color 160ms ease;
+}
+
+.pile-card.dragging {
+  transition:
+    box-shadow 120ms ease,
+    border-color 120ms ease;
+}
