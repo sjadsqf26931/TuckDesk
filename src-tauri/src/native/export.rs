@@ -137,3 +137,145 @@ pub fn export_note_with_dialog(
 ) -> Result<Option<String>, String> {
     Err("仅支持 Windows 原生导出".to_string())
 }
+
+/// Opens a native Windows modern Folder Picker dialog (IFileOpenDialog + FOS_PICKFOLDERS).
+/// Returns Ok(Some(folder_path)) on selection, or Ok(None) if canceled.
+#[cfg(windows)]
+pub fn pick_folder_with_dialog(dialog_title: &str) -> Result<Option<String>, String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
+        SIGDN_FILESYSPATH,
+    };
+
+    unsafe {
+        let co_hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let should_uninit = co_hr.is_ok();
+
+        let result: Result<Option<String>, String> = (|| {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+                    .map_err(|e| format!("无法初始化文件夹选择框: {e}"))?;
+
+            let opts = dialog
+                .GetOptions()
+                .map_err(|e| format!("读取对话框选项失败: {e}"))?;
+            dialog
+                .SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+                .map_err(|e| format!("设置文件夹选择模式失败: {e}"))?;
+
+            let title_u16: Vec<u16> = dialog_title
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let _ = dialog.SetTitle(PCWSTR(title_u16.as_ptr()));
+
+            if dialog.Show(None).is_err() {
+                // User canceled
+                return Ok(None);
+            }
+
+            let item = dialog
+                .GetResult()
+                .map_err(|e| format!("获取所选目录失败: {e}"))?;
+            let pwstr = item
+                .GetDisplayName(SIGDN_FILESYSPATH)
+                .map_err(|e| format!("解析目录路径失败: {e}"))?;
+            let path = pwstr
+                .to_string()
+                .map_err(|e| format!("转换路径编码失败: {e}"))?;
+            CoTaskMemFree(Some(pwstr.0 as *const _));
+
+            Ok(Some(path))
+        })();
+
+        if should_uninit {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+#[cfg(not(windows))]
+pub fn pick_folder_with_dialog(_dialog_title: &str) -> Result<Option<String>, String> {
+    Err("仅支持 Windows 原生目录选择".to_string())
+}
+
+/// Opens a native Windows modern multi-file picker dialog (IFileOpenDialog + FOS_ALLOWMULTISELECT).
+/// Preserves `.lnk` shortcuts as hyperlinks via `FOS_NODEREFERENCELINKS`.
+#[cfg(windows)]
+pub fn pick_files_with_dialog(dialog_title: &str) -> Result<Vec<String>, String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST,
+        FOS_FORCEFILESYSTEM, FOS_NODEREFERENCELINKS, SIGDN_FILESYSPATH,
+    };
+
+    unsafe {
+        let co_hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let should_uninit = co_hr.is_ok();
+
+        let result: Result<Vec<String>, String> = (|| {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+                    .map_err(|e| format!("无法初始化文件选择框: {e}"))?;
+
+            let opts = dialog
+                .GetOptions()
+                .map_err(|e| format!("读取对话框选项失败: {e}"))?;
+            dialog
+                .SetOptions(
+                    opts | FOS_ALLOWMULTISELECT
+                        | FOS_FORCEFILESYSTEM
+                        | FOS_FILEMUSTEXIST
+                        | FOS_NODEREFERENCELINKS,
+                )
+                .map_err(|e| format!("设置文件选择模式失败: {e}"))?;
+
+            let title_u16: Vec<u16> = dialog_title
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let _ = dialog.SetTitle(PCWSTR(title_u16.as_ptr()));
+
+            if dialog.Show(None).is_err() {
+                return Ok(Vec::new());
+            }
+
+            let items = dialog
+                .GetResults()
+                .map_err(|e| format!("获取所选文件失败: {e}"))?;
+            let count = items.GetCount().unwrap_or(0);
+            let mut out = Vec::with_capacity(count as usize);
+            for i in 0..count {
+                if let Ok(item) = items.GetItemAt(i) {
+                    if let Ok(pwstr) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+                        if let Ok(path) = pwstr.to_string() {
+                            out.push(path);
+                        }
+                        CoTaskMemFree(Some(pwstr.0 as *const _));
+                    }
+                }
+            }
+            Ok(out)
+        })();
+
+        if should_uninit {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+#[cfg(not(windows))]
+pub fn pick_files_with_dialog(_dialog_title: &str) -> Result<Vec<String>, String> {
+    Ok(Vec::new())
+}

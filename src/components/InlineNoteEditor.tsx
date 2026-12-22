@@ -37,14 +37,29 @@ function AutoResizeTextarea({
   isOnlyBlock: boolean;
 }) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
+  const isComposingRef = useRef(false);
+  const [localValue, setLocalValue] = useState(value);
+
+  useEffect(() => {
+    if (!isComposingRef.current) {
+      setLocalValue(value);
+    }
+  }, [value]);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const syncHeight = () => {
+      const scrollParent = el.closest(".note-scroll") as HTMLElement | null;
+      const savedScrollTop = scrollParent?.scrollTop ?? 0;
+
       el.style.height = "0px";
       const minH = isOnlyBlock ? (compact ? 72 : 110) : compact ? 24 : 28;
       el.style.height = `${Math.max(minH, el.scrollHeight)}px`;
+
+      if (scrollParent) {
+        scrollParent.scrollTop = savedScrollTop;
+      }
     };
     syncHeight();
 
@@ -58,32 +73,121 @@ function AutoResizeTextarea({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [value, compact, isOnlyBlock]);
+  }, [localValue, compact, isOnlyBlock]);
 
   return (
     <textarea
       ref={ref}
-      value={value}
+      value={localValue}
+      onCompositionStart={() => {
+        isComposingRef.current = true;
+      }}
+      onCompositionEnd={(e) => {
+        isComposingRef.current = false;
+        const committed = e.currentTarget.value;
+        setLocalValue(committed);
+        onChange(committed);
+        onCursorUpdate(e.currentTarget.selectionStart ?? committed.length);
+      }}
       onChange={(e) => {
-        onChange(e.target.value);
-        onCursorUpdate(e.target.selectionStart ?? e.target.value.length);
+        const nextVal = e.target.value;
+        setLocalValue(nextVal);
+        onCursorUpdate(e.target.selectionStart ?? nextVal.length);
+        const nativeComposing =
+          (e.nativeEvent as InputEvent & { isComposing?: boolean })
+            ?.isComposing ?? false;
+        if (!isComposingRef.current && !nativeComposing) {
+          onChange(nextVal);
+        }
       }}
       onFocus={(e) =>
-        onCursorUpdate(e.currentTarget.selectionStart ?? value.length)
+        onCursorUpdate(e.currentTarget.selectionStart ?? localValue.length)
       }
       onClick={(e) =>
-        onCursorUpdate(e.currentTarget.selectionStart ?? value.length)
+        onCursorUpdate(e.currentTarget.selectionStart ?? localValue.length)
       }
       onKeyUp={(e) =>
-        onCursorUpdate(e.currentTarget.selectionStart ?? value.length)
+        onCursorUpdate(e.currentTarget.selectionStart ?? localValue.length)
       }
       onSelect={(e) =>
-        onCursorUpdate(e.currentTarget.selectionStart ?? value.length)
+        onCursorUpdate(e.currentTarget.selectionStart ?? localValue.length)
       }
       placeholder={placeholder}
       rows={1}
       className={`block w-full shrink-0 resize-none overflow-hidden bg-transparent text-stone-800 outline-none placeholder:text-stone-400/75 ${
         compact ? "text-[11.5px] leading-relaxed" : "text-[13px] leading-relaxed"
+      }`}
+    />
+  );
+}
+
+function InlineTodoInput({
+  value,
+  compact,
+  onChange,
+  onFinish,
+}: {
+  value: string;
+  compact: boolean;
+  onChange: (val: string) => void;
+  onFinish: (finalValue: string) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const isComposingRef = useRef(false);
+  const [localValue, setLocalValue] = useState(value);
+
+  useEffect(() => {
+    if (!isComposingRef.current) {
+      setLocalValue(value);
+    }
+  }, [value]);
+
+  useEffect(() => {
+    if (inputRef.current) {
+      inputRef.current.focus();
+      const len = inputRef.current.value.length;
+      inputRef.current.setSelectionRange(len, len);
+    }
+  }, []);
+
+  return (
+    <input
+      ref={inputRef}
+      type="text"
+      value={localValue}
+      onCompositionStart={() => {
+        isComposingRef.current = true;
+      }}
+      onCompositionEnd={(e) => {
+        isComposingRef.current = false;
+        const committed = e.currentTarget.value;
+        setLocalValue(committed);
+        onChange(committed);
+      }}
+      onChange={(e) => {
+        const nextVal = e.target.value;
+        setLocalValue(nextVal);
+        const nativeComposing =
+          (e.nativeEvent as InputEvent & { isComposing?: boolean })
+            ?.isComposing ?? false;
+        if (!isComposingRef.current && !nativeComposing) {
+          onChange(nextVal);
+        }
+      }}
+      onBlur={(e) => {
+        isComposingRef.current = false;
+        onFinish(e.currentTarget.value);
+      }}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || isComposingRef.current) return;
+        if (e.key === "Enter" || e.key === "Escape") {
+          e.preventDefault();
+          onFinish(e.currentTarget.value);
+        }
+      }}
+      placeholder="输入待办事项，回车确认..."
+      className={`min-w-0 flex-1 rounded bg-white px-1 text-stone-800 ring-1 ring-amber-600/50 outline-none ${
+        compact ? "text-[11.5px] leading-5" : "text-[13px] leading-6"
       }`}
     />
   );
@@ -114,7 +218,6 @@ export function InlineNoteEditor({
   } | null>(null);
 
   const cursorRef = useRef<CursorPos | null>(null);
-  const todoInputRef = useRef<HTMLInputElement | null>(null);
   const lastPropContent = useRef(content);
   const lastSignal = useRef(addTaskSignal);
 
@@ -125,15 +228,6 @@ export function InlineNoteEditor({
       setBlocks(parseNoteBlocks(content));
     }
   }, [content]);
-
-  // Focus inline todo input whenever entering edit mode
-  useEffect(() => {
-    if (editingTarget !== null && todoInputRef.current) {
-      todoInputRef.current.focus();
-      const len = todoInputRef.current.value.length;
-      todoInputRef.current.setSelectionRange(len, len);
-    }
-  }, [editingTarget]);
 
   const ensureTrailingText = (list: NoteBlock[]): NoteBlock[] => {
     if (list.length === 0) return [{ kind: "text", text: "" }];
@@ -328,14 +422,22 @@ export function InlineNoteEditor({
     commit(merged);
   };
 
-  const handleFinishTodoEdit = (blockIdx: number, itemIdx: number) => {
+  const handleFinishTodoEdit = (
+    blockIdx: number,
+    itemIdx: number,
+    finalValue?: string,
+  ) => {
     const block = blocks[blockIdx];
     if (block?.kind === "tasks") {
       const item = block.items[itemIdx];
-      if (item && item.text.trim() === "") {
+      const text = finalValue !== undefined ? finalValue : (item?.text ?? "");
+      if (text.trim() === "") {
         setEditingTarget(null);
         removeTodoAndMerge(blockIdx, itemIdx);
         return;
+      }
+      if (finalValue !== undefined && item && finalValue !== item.text) {
+        handleTodoTextChange(blockIdx, itemIdx, finalValue);
       }
     }
     setEditingTarget(null);
@@ -417,30 +519,15 @@ export function InlineNoteEditor({
                     </button>
 
                     {isEditing ? (
-                      <input
-                        ref={todoInputRef}
-                        type="text"
+                      <InlineTodoInput
                         value={item.text}
-                        onChange={(e) =>
-                          handleTodoTextChange(
-                            blockIdx,
-                            itemIdx,
-                            e.target.value,
-                          )
+                        compact={compact}
+                        onChange={(val) =>
+                          handleTodoTextChange(blockIdx, itemIdx, val)
                         }
-                        onBlur={() => handleFinishTodoEdit(blockIdx, itemIdx)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === "Escape") {
-                            e.preventDefault();
-                            handleFinishTodoEdit(blockIdx, itemIdx);
-                          }
-                        }}
-                        placeholder="输入待办事项，回车确认..."
-                        className={`min-w-0 flex-1 rounded bg-white px-1 text-stone-800 ring-1 ring-amber-600/50 outline-none ${
-                          compact
-                            ? "text-[11.5px] leading-5"
-                            : "text-[13px] leading-6"
-                        }`}
+                        onFinish={(finalVal) =>
+                          handleFinishTodoEdit(blockIdx, itemIdx, finalVal)
+                        }
                       />
                     ) : (
                       <span

@@ -1,19 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import {
   AppWindow,
   CheckCheck,
+  Copy,
   Download,
   ExternalLink,
   FileText,
+  Folder,
+  FolderOpen,
+  Gauge,
+  Leaf,
   Pin,
   Plus,
   RotateCcw,
+  Sparkles,
   Star,
   Terminal,
   Trash2,
 } from "lucide-react";
 import { InlineNoteEditor } from "@/components/InlineNoteEditor";
+import { cardImageSrc } from "@/lib/ipc";
 import { countNoteTasks, toggleAllNoteTasks } from "@/lib/noteTasks";
 import type { DrawerCard, EdgeSide } from "@/types/card";
 
@@ -33,7 +40,7 @@ interface PileCardProps {
   card: DrawerCard;
   side: EdgeSide;
   containerRef: React.RefObject<HTMLDivElement | null>;
-  onBringToFront: (id: string) => void;
+  onBringToFront: (id: string, persist?: boolean) => void;
   onMove: (id: string, x: number, y: number, persist: boolean) => void;
   onTransform: (
     id: string,
@@ -53,6 +60,14 @@ interface PileCardProps {
   onReleaseToDesktop: (card: DrawerCard) => void;
   onUpdateNote: (id: string, title: string, content: string) => void;
   onExportNote: (card: DrawerCard, format: "md" | "txt") => void;
+  onCopyImage: (cardId: string) => void;
+  onSelectCard: (cardId: string) => void;
+  onHoverCard: (cardId: string | null) => void;
+  onOpenFile: (path: string) => void;
+  onRevealFile: (path: string) => void;
+  isExeEcoExempt?: boolean;
+  onToggleEcoExempt?: (exePath: string, exempt: boolean) => void;
+  onTrimWorkingSet?: (card: DrawerCard) => void;
   onToggleStar: (id: string) => void;
   onRemove: (id: string) => void;
 }
@@ -178,7 +193,7 @@ function normalizeDisplayAngle(deg: number): number {
   return Math.round(a);
 }
 
-export function PileCard({
+export const PileCard = memo(function PileCard({
   card,
   side,
   containerRef,
@@ -190,6 +205,14 @@ export function PileCard({
   onReleaseToDesktop,
   onUpdateNote,
   onExportNote,
+  onCopyImage,
+  onSelectCard,
+  onHoverCard,
+  onOpenFile,
+  onRevealFile,
+  isExeEcoExempt = false,
+  onToggleEcoExempt,
+  onTrimWorkingSet,
   onToggleStar,
   onRemove,
 }: PileCardProps) {
@@ -198,6 +221,7 @@ export function PileCard({
   const [resizing, setResizing] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [nearEdge, setNearEdge] = useState(false);
+  const [flyDone, setFlyDone] = useState(!card.justArrived);
   const [addTaskSignal, setAddTaskSignal] = useState(0);
   const [titleDraft, setTitleDraft] = useState(card.title);
   const [editingTitle, setEditingTitle] = useState(false);
@@ -208,6 +232,14 @@ export function PileCard({
   }, [card.title]);
 
   useEffect(() => {
+    if (!card.justArrived) {
+      setFlyDone(true);
+    } else {
+      setFlyDone(false);
+    }
+  }, [card.justArrived]);
+
+  useEffect(() => {
     if (editingTitle && titleInputRef.current) {
       titleInputRef.current.focus();
       titleInputRef.current.select();
@@ -215,11 +247,24 @@ export function PileCard({
   }, [editingTitle]);
 
   const dragOrigin = useRef<{
+    pointerId: number;
     pointerX: number;
     pointerY: number;
     cardX: number;
     cardY: number;
+    lastDx: number;
+    lastDy: number;
+    lastClientX: number;
+    lastClientY: number;
+    lastMoveAt: number;
+    vx: number;
+    vy: number;
+    lastEdge: boolean;
+    rafId: number | null;
+    captureEl: HTMLDivElement | null;
   } | null>(null);
+  const glideRafRef = useRef<number | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
 
   const resizeOrigin = useRef<{
     centerX: number;
@@ -245,6 +290,12 @@ export function PileCard({
 
   useEffect(() => {
     return () => {
+      if (glideRafRef.current !== null) {
+        window.cancelAnimationFrame(glideRafRef.current);
+        glideRafRef.current = null;
+      }
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
       rotateCleanupRef.current?.();
       rotateCleanupRef.current = null;
     };
@@ -252,6 +303,7 @@ export function PileCard({
 
   const cardScale = clampScale(card.scale ?? 1.0);
   const isNoteCard = card.payload.type === "pin_note";
+  const isFileIconCard = card.payload.type === "drop_file";
   const noteWidth =
     card.payload.type === "pin_note" &&
     typeof card.payload.drawer_width === "number"
@@ -266,19 +318,15 @@ export function PileCard({
   const Icon = meta.icon;
 
   const isNearReleaseEdge = (clientX: number, nextX: number): boolean => {
+    if (isFileIconCard) return false;
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return false;
-    if (isNoteCard) {
-      const visualRight = nextX + noteWidth;
-      return side === "right"
-        ? clientX <= rect.left + 48 || nextX <= -36
-        : clientX >= rect.right - 48 || visualRight >= rect.width + 36;
-    }
-    const extraHalfW = ((cardScale - 1) * BASE_CARD_WIDTH) / 2;
-    const visualLeft = nextX - extraHalfW;
-    const visualRight = nextX + BASE_CARD_WIDTH + extraHalfW;
+    const visualWidth = isNoteCard
+      ? noteWidth
+      : Math.round(BASE_CARD_WIDTH * cardScale);
+    const visualRight = nextX + visualWidth;
     return side === "right"
-      ? clientX <= rect.left + 48 || visualLeft <= -36
+      ? clientX <= rect.left + 48 || nextX <= -36
       : clientX >= rect.right - 48 || visualRight >= rect.width + 36;
   };
 
@@ -287,7 +335,7 @@ export function PileCard({
     const el = cardRef.current;
     if (!el) return;
 
-    onBringToFront(card.id);
+    onBringToFront(card.id, false);
     const rect = el.getBoundingClientRect();
     const centerX = rect.left + rect.width / 2;
     const centerY = rect.top + rect.height / 2;
@@ -374,8 +422,11 @@ export function PileCard({
     window.addEventListener("contextmenu", handleWindowContextMenu, true);
   };
 
-  // --- Left-button card drag ---
+  // --- Left-button card drag (tldraw/Excalidraw pattern: window capture + rAF + GPU translate3d) ---
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    onSelectCard(card.id);
+    setFlyDone(true);
+    e.currentTarget.classList.remove("animate-fly-in-right", "animate-fly-in-left");
     if (
       (e.target as HTMLElement).closest(
         "button, input, textarea, [data-note-interactive='true']",
@@ -392,53 +443,245 @@ export function PileCard({
 
     if (e.button !== 0) return;
 
-    e.currentTarget.setPointerCapture(e.pointerId);
-    onBringToFront(card.id);
+    const el = cardRef.current;
+    if (!el) return;
+
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable
+    }
+
+    // Bring to front in memory immediately without firing a mid-drag SQLite echo
+    onBringToFront(card.id, false);
     setDragging(true);
     onDragStateChange(true, false);
 
+    if (glideRafRef.current !== null) {
+      window.cancelAnimationFrame(glideRafRef.current);
+      glideRafRef.current = null;
+    }
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const baseCardX = card.pile_x;
+    const baseCardY = card.pile_y;
+    const rot = card.rotation;
+    const isFile = isFileIconCard;
+    const nowMs = performance.now();
+
     dragOrigin.current = {
-      pointerX: e.clientX,
-      pointerY: e.clientY,
-      cardX: card.pile_x,
-      cardY: card.pile_y,
+      pointerId: e.pointerId,
+      pointerX: startX,
+      pointerY: startY,
+      cardX: baseCardX,
+      cardY: baseCardY,
+      lastDx: 0,
+      lastDy: 0,
+      lastClientX: startX,
+      lastClientY: startY,
+      lastMoveAt: nowMs,
+      vx: 0,
+      vy: 0,
+      lastEdge: false,
+      rafId: null,
+      captureEl: el,
     };
-  };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging || !dragOrigin.current) return;
-    const dx = e.clientX - dragOrigin.current.pointerX;
-    const dy = e.clientY - dragOrigin.current.pointerY;
+    const applyVisualTransform = () => {
+      const origin = dragOrigin.current;
+      const node = cardRef.current;
+      if (!origin || !node) return;
+      origin.rafId = null;
+      node.style.transform = isFile
+        ? `translate3d(${origin.lastDx}px, ${origin.lastDy}px, 0) scale(1.06)`
+        : `translate3d(${origin.lastDx}px, ${origin.lastDy}px, 0) rotate(${rot}deg) scale(1.02)`;
+    };
 
-    const nextX = dragOrigin.current.cardX + dx;
-    const nextY = Math.max(8, dragOrigin.current.cardY + dy);
-    const edge = isNearReleaseEdge(e.clientX, nextX);
-    setNearEdge(edge);
-    onDragStateChange(true, edge);
-    onMove(card.id, nextX, nextY, false);
-  };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onWindowMove);
+      window.removeEventListener("pointerup", onWindowUp);
+      window.removeEventListener("pointercancel", onWindowUp);
+      window.removeEventListener("blur", onWindowBlur);
+      dragCleanupRef.current = null;
+    };
 
-  const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging || !dragOrigin.current) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    const dx = e.clientX - dragOrigin.current.pointerX;
-    const dy = e.clientY - dragOrigin.current.pointerY;
-    const nextX = dragOrigin.current.cardX + dx;
-    const nextY = Math.max(8, dragOrigin.current.cardY + dy);
-    const releasedOut = nearEdge || isNearReleaseEdge(e.clientX, nextX);
+    const commitFinalPosition = (finalX: number, finalY: number) => {
+      if (cardRef.current) {
+        cardRef.current.style.transform = isFile
+          ? "scale(1)"
+          : `rotate(${rot}deg)`;
+      }
+      setDragging(false);
+      setNearEdge(false);
+      onDragStateChange(false, false);
+      onMove(card.id, finalX, finalY, true);
+    };
 
-    dragOrigin.current = null;
-    setDragging(false);
-    setNearEdge(false);
-    onDragStateChange(false, false);
+    const finish = (clientX: number, clientY: number) => {
+      const origin = dragOrigin.current;
+      if (!origin) return;
+      cleanup();
 
-    if (releasedOut) {
-      onReleaseToDesktop(card);
-    } else {
-      onMove(card.id, nextX, nextY, true);
-    }
+      if (origin.rafId !== null) {
+        window.cancelAnimationFrame(origin.rafId);
+        origin.rafId = null;
+      }
+      if (origin.captureEl) {
+        try {
+          if (origin.captureEl.hasPointerCapture(origin.pointerId)) {
+            origin.captureEl.releasePointerCapture(origin.pointerId);
+          }
+        } catch {
+          // Ignore release errors
+        }
+      }
+
+      const rawDx = clientX - origin.pointerX;
+      const rawDy = clientY - origin.pointerY;
+      const nextX = origin.cardX + rawDx;
+      const nextY = Math.max(8, origin.cardY + rawDy);
+      const releasedOut = origin.lastEdge || isNearReleaseEdge(clientX, nextX);
+      const elapsedSinceMove = performance.now() - origin.lastMoveAt;
+      const vx = elapsedSinceMove <= 65 ? origin.vx : 0;
+      const vy = elapsedSinceMove <= 65 ? origin.vy : 0;
+      const startDx = nextX - origin.cardX;
+      const startDy = nextY - origin.cardY;
+
+      dragOrigin.current = null;
+
+      if (releasedOut) {
+        if (cardRef.current) {
+          cardRef.current.style.transform = isFile
+            ? "scale(1)"
+            : `rotate(${rot}deg)`;
+        }
+        setDragging(false);
+        setNearEdge(false);
+        onDragStateChange(false, false);
+        onReleaseToDesktop(card);
+        return;
+      }
+
+      // Optional subtle physical ease-out glide strictly in the same direction as the pointer flick
+      const speed = Math.hypot(vx, vy);
+      if (speed < 0.18 || !cardRef.current) {
+        commitFinalPosition(nextX, nextY);
+        return;
+      }
+
+      const coastDist = Math.min(36, speed * 48);
+      let targetX = nextX + (vx / speed) * coastDist;
+      const targetY = Math.max(8, nextY + (vy / speed) * coastDist);
+      // Never let momentum coast cross into the release-to-desktop edge
+      if (isNearReleaseEdge(clientX + (targetX - nextX), targetX)) {
+        targetX = nextX;
+      }
+      const endDx = targetX - origin.cardX;
+      const endDy = targetY - origin.cardY;
+      if (Math.hypot(endDx - startDx, endDy - startDy) < 2) {
+        commitFinalPosition(nextX, nextY);
+        return;
+      }
+
+      const glideStart = performance.now();
+      const glideDuration = 130;
+      const liftScale = isFile ? 1.06 : 1.02;
+
+      const stepGlide = (ts: number) => {
+        const node = cardRef.current;
+        if (!node) {
+          glideRafRef.current = null;
+          commitFinalPosition(targetX, targetY);
+          return;
+        }
+        const t = Math.min(1, (ts - glideStart) / glideDuration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        const curDx = startDx + (endDx - startDx) * eased;
+        const curDy = startDy + (endDy - startDy) * eased;
+        const curScale = liftScale + (1 - liftScale) * eased;
+
+        node.style.transform = isFile
+          ? `translate3d(${curDx}px, ${curDy}px, 0) scale(${curScale})`
+          : `translate3d(${curDx}px, ${curDy}px, 0) rotate(${rot}deg) scale(${curScale})`;
+
+        if (t < 1) {
+          glideRafRef.current = window.requestAnimationFrame(stepGlide);
+        } else {
+          glideRafRef.current = null;
+          commitFinalPosition(targetX, targetY);
+        }
+      };
+
+      glideRafRef.current = window.requestAnimationFrame(stepGlide);
+    };
+
+    const onWindowMove = (ev: PointerEvent) => {
+      const origin = dragOrigin.current;
+      if (!origin || ev.pointerId !== origin.pointerId) return;
+
+      // Safety net: if left mouse button was released outside WebView without firing pointerup
+      if ((ev.buttons & 1) === 0) {
+        finish(ev.clientX, ev.clientY);
+        return;
+      }
+
+      const now = performance.now();
+      const dt = now - origin.lastMoveAt;
+      if (dt >= 4 && dt <= 100) {
+        const instVx = (ev.clientX - origin.lastClientX) / dt;
+        const instVy = (ev.clientY - origin.lastClientY) / dt;
+        origin.vx = origin.vx * 0.45 + instVx * 0.55;
+        origin.vy = origin.vy * 0.45 + instVy * 0.55;
+      } else if (dt > 100) {
+        origin.vx = 0;
+        origin.vy = 0;
+      }
+      origin.lastClientX = ev.clientX;
+      origin.lastClientY = ev.clientY;
+      origin.lastMoveAt = now;
+
+      const dx = ev.clientX - origin.pointerX;
+      const rawNextY = origin.cardY + (ev.clientY - origin.pointerY);
+      const clampedY = Math.max(8, rawNextY);
+      const dy = clampedY - origin.cardY;
+
+      origin.lastDx = dx;
+      origin.lastDy = dy;
+
+      if (origin.rafId === null) {
+        origin.rafId = window.requestAnimationFrame(applyVisualTransform);
+      }
+
+      const edge = isNearReleaseEdge(ev.clientX, origin.cardX + dx);
+      if (edge !== origin.lastEdge) {
+        origin.lastEdge = edge;
+        setNearEdge(edge);
+        onDragStateChange(true, edge);
+      }
+    };
+
+    const onWindowUp = (ev: PointerEvent) => {
+      const origin = dragOrigin.current;
+      if (!origin || ev.pointerId !== origin.pointerId) return;
+      finish(ev.clientX, ev.clientY);
+    };
+
+    const onWindowBlur = () => {
+      const origin = dragOrigin.current;
+      if (!origin) return;
+      finish(
+        origin.pointerX + origin.lastDx,
+        origin.pointerY + origin.lastDy,
+      );
+    };
+
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onWindowMove);
+    window.addEventListener("pointerup", onWindowUp);
+    window.addEventListener("pointercancel", onWindowUp);
+    window.addEventListener("blur", onWindowBlur);
   };
 
   // --- 4-corner proportional scale ---
@@ -450,7 +693,7 @@ export function PileCard({
     if (!el) return;
 
     e.currentTarget.setPointerCapture(e.pointerId);
-    onBringToFront(card.id);
+    onBringToFront(card.id, false);
 
     const rect = el.getBoundingClientRect();
     const centerX = rect.left + rect.width / 2;
@@ -538,7 +781,7 @@ export function PileCard({
     if (e.button !== 0) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    onBringToFront(card.id);
+    onBringToFront(card.id, false);
 
     noteResizeOrigin.current = {
       dir,
@@ -611,21 +854,122 @@ export function PileCard({
     onUpdateNote(card.id, titleDraft, next);
   };
 
-  const flyClass = card.justArrived
-    ? side === "right"
-      ? "animate-fly-in-right"
-      : "animate-fly-in-left"
-    : "";
+  const flyClass =
+    card.justArrived && !flyDone && !isInteracting
+      ? side === "right"
+        ? "animate-fly-in-right"
+        : "animate-fly-in-left"
+      : "";
+
+  // Dedicated compact, rounded, non-resizable file hyperlink icon card
+  if (isFileIconCard && card.payload.type === "drop_file") {
+    const filePayload = card.payload;
+    return (
+      <ContextMenu.Root>
+        <ContextMenu.Trigger asChild>
+          <div
+            ref={cardRef}
+            onAnimationEnd={() => setFlyDone(true)}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              setFlyDone(true);
+              handlePointerDown(e);
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              onOpenFile(filePayload.file_path);
+            }}
+            title={`${filePayload.display_name}\n${filePayload.file_path}\n双击直接打开`}
+            style={{
+              left: card.pile_x,
+              top: card.pile_y,
+              zIndex: dragging ? 9999 : card.z_index,
+              transform: dragging
+                ? `translate3d(${dragOrigin.current?.lastDx ?? 0}px, ${dragOrigin.current?.lastDy ?? 0}px, 0) scale(1.06)`
+                : "scale(1)",
+            }}
+            className={`group pile-card ${flyClass} ${
+              dragging ? "dragging cursor-grabbing" : "cursor-grab"
+            } absolute flex w-[92px] flex-col items-center rounded-2xl border border-[#e2d7c6] bg-[#fffdf9]/95 px-2 pt-2.5 pb-2 select-none ${
+              dragging
+                ? "shadow-[0_14px_28px_rgba(52,34,16,0.3)] ring-1 ring-amber-500/40"
+                : "shadow-[0_4px_12px_rgba(52,34,16,0.16)] hover:border-[#cbb89d] hover:shadow-[0_8px_18px_rgba(52,34,16,0.22)]"
+            }`}
+          >
+            {card.is_starred && (
+              <Star
+                className="absolute top-1.5 right-1.5 h-3 w-3 text-amber-600"
+                fill="currentColor"
+              />
+            )}
+
+            <div className="mb-1.5 flex h-12 w-12 items-center justify-center rounded-xl bg-[#f5efe4] shadow-inner">
+              {filePayload.icon_data_url ? (
+                <img
+                  src={filePayload.icon_data_url}
+                  alt={filePayload.display_name}
+                  draggable={false}
+                  className="h-9 w-9 object-contain"
+                />
+              ) : filePayload.is_dir ? (
+                <Folder className="h-7 w-7 text-amber-700" />
+              ) : (
+                <FileText className="h-7 w-7 text-stone-600" />
+              )}
+            </div>
+
+            <span className="line-clamp-2 w-full break-all text-center text-[11px] leading-tight font-medium text-stone-800">
+              {filePayload.display_name}
+            </span>
+          </div>
+        </ContextMenu.Trigger>
+
+        <ContextMenu.Portal>
+          <ContextMenu.Content className="z-[10000] min-w-40 rounded-md border border-stone-300 bg-[#fdfcfa] p-1 text-xs text-stone-700 shadow-xl">
+            <ContextMenu.Item
+              onSelect={() => onOpenFile(filePayload.file_path)}
+              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium outline-none hover:bg-stone-100"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              打开文件 / 启动
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              onSelect={() => onRevealFile(filePayload.file_path)}
+              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              打开所在位置
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              onSelect={() => onToggleStar(card.id)}
+              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+            >
+              <Star className="h-3.5 w-3.5" />
+              {card.is_starred ? "取消星标" : "星标收藏"}
+            </ContextMenu.Item>
+            <ContextMenu.Separator className="my-1 h-px bg-stone-200" />
+            <ContextMenu.Item
+              onSelect={() => onRemove(card.id)}
+              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-rose-700 outline-none hover:bg-rose-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              移除快捷方式
+            </ContextMenu.Item>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
+    );
+  }
 
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>
         <div
           ref={cardRef}
+          onAnimationEnd={() => setFlyDone(true)}
           onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={finishDrag}
-          onPointerCancel={finishDrag}
+          onPointerEnter={() => onHoverCard(card.id)}
+          onPointerLeave={() => onHoverCard(null)}
           onContextMenu={(e) => {
             if (suppressContextMenuRef.current) {
               e.preventDefault();
@@ -637,7 +981,7 @@ export function PileCard({
             if ((e.target as HTMLElement).closest("[data-resize-handle='true']")) {
               return;
             }
-            if (card.kind === "window") {
+            if (card.kind === "window" || card.payload.type === "pin_image") {
               onReleaseToDesktop(card);
             }
           }}
@@ -645,18 +989,17 @@ export function PileCard({
             {
               left: card.pile_x,
               top: card.pile_y,
-              width: isNoteCard ? `${noteWidth}px` : `${BASE_CARD_WIDTH}px`,
+              width: isNoteCard
+                ? `${noteWidth}px`
+                : `${Math.round(BASE_CARD_WIDTH * cardScale)}px`,
               height: isNoteCard ? `${noteHeight}px` : undefined,
               zIndex: isInteracting ? 9999 : card.z_index,
+              willChange: isInteracting ? "transform" : undefined,
               transformOrigin: "center center",
               "--card-rot": `${card.rotation}deg`,
-              transform: isNoteCard
-                ? dragging
-                  ? `rotate(${card.rotation}deg) scale(1.02)`
-                  : `rotate(${card.rotation}deg)`
-                : dragging
-                  ? `rotate(${card.rotation}deg) scale(${cardScale * 1.03})`
-                  : `rotate(${card.rotation}deg) scale(${cardScale})`,
+              transform: dragging
+                ? `translate3d(${dragOrigin.current?.lastDx ?? 0}px, ${dragOrigin.current?.lastDy ?? 0}px, 0) rotate(${card.rotation}deg) scale(1.02)`
+                : `rotate(${card.rotation}deg)`,
             } as React.CSSProperties
           }
           className={`group pile-card ${flyClass} ${
@@ -733,6 +1076,15 @@ export function PileCard({
 
           <div className="flex items-center justify-between gap-2 border-b border-stone-200/80 px-2.5 py-1.5">
             <div className="flex min-w-0 items-center gap-1.5">
+              {card.payload.type === "window" && card.payload.icon_data_url && (
+                <img
+                  src={card.payload.icon_data_url}
+                  alt=""
+                  decoding="async"
+                  draggable={false}
+                  className="h-4 w-4 shrink-0 rounded-[3px] object-contain"
+                />
+              )}
               <span
                 className={`inline-flex shrink-0 items-center gap-1 rounded-[3px] px-1.5 py-0.5 text-[10px] font-medium ${meta.badge}`}
               >
@@ -775,6 +1127,15 @@ export function PileCard({
                   className="truncate text-xs font-medium text-stone-800"
                 >
                   {card.title}
+                </span>
+              )}
+              {card.payload.type === "window" && card.payload.eco_throttled && (
+                <span
+                  title="已启用温和后台节能（EcoQoS + 低内存优先级），重放后自动恢复"
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded-[3px] border border-emerald-200/90 bg-emerald-50 px-1 py-0.2 text-[9.5px] font-medium text-emerald-700"
+                >
+                  <Leaf className="h-2.5 w-2.5" />
+                  节能
                 </span>
               )}
               {noteTaskStats.total > 0 && (
@@ -837,33 +1198,43 @@ export function PileCard({
           </div>
 
           <div className={isNoteCard ? "flex min-h-0 flex-1 flex-col p-2" : "p-2"}>
-            {card.payload.type === "window" && (
-              <div>
-                {card.payload.preview_data_url ? (
-                  <div className="overflow-hidden border border-stone-200 bg-stone-100">
-                    <img
-                      src={card.payload.preview_data_url}
-                      alt={card.title}
-                      draggable={false}
-                      className="max-h-40 w-full object-cover object-top"
-                    />
-                  </div>
-                ) : (
-                  <div className="flex h-24 items-center justify-center bg-stone-100 text-xs text-stone-400">
-                    {card.title}
-                  </div>
-                )}
-              </div>
-            )}
+            {card.payload.type === "window" && (() => {
+              const winImgSrc = cardImageSrc(card.payload);
+              return (
+                <div>
+                  {winImgSrc ? (
+                    <div className="overflow-hidden border border-stone-200 bg-stone-100">
+                      <img
+                        src={winImgSrc}
+                        alt={card.title}
+                        decoding="async"
+                        draggable={false}
+                        style={{ maxHeight: `${Math.round(168 * cardScale)}px` }}
+                        className="w-full object-cover object-top"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex h-24 items-center justify-center bg-stone-100 text-xs text-stone-400">
+                      {card.title}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
-            {card.payload.type === "pin_image" && card.payload.preview_data_url && (
-              <img
-                src={card.payload.preview_data_url}
-                alt={card.title}
-                draggable={false}
-                className="max-h-44 w-full border border-stone-200 object-contain"
-              />
-            )}
+            {card.payload.type === "pin_image" && (() => {
+              const pinImgSrc = cardImageSrc(card.payload);
+              return pinImgSrc ? (
+                <img
+                  src={pinImgSrc}
+                  alt={card.title}
+                  decoding="async"
+                  draggable={false}
+                  style={{ maxHeight: `${Math.round(180 * cardScale)}px` }}
+                  className="w-full border border-stone-200 object-contain"
+                />
+              ) : null;
+            })()}
 
             {card.payload.type === "pin_note" && (
               <InlineNoteEditor
@@ -892,6 +1263,54 @@ export function PileCard({
             <ExternalLink className="h-3.5 w-3.5" />
             {card.kind === "window" ? "原位重放软件" : "贴出到桌面"}
           </ContextMenu.Item>
+          {(card.payload.type === "pin_image" ||
+            card.payload.type === "window") && (
+            <ContextMenu.Item
+              onSelect={() => onCopyImage(card.id)}
+              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              复制图片 (Ctrl+C)
+            </ContextMenu.Item>
+          )}
+          {card.payload.type === "window" && (
+            <>
+              {onToggleEcoExempt && card.payload.identity.exe_path && (
+                <ContextMenu.Item
+                  onSelect={() => {
+                    if (card.payload.type === "window") {
+                      onToggleEcoExempt(
+                        card.payload.identity.exe_path,
+                        !isExeEcoExempt,
+                      );
+                    }
+                  }}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+                >
+                  {isExeEcoExempt ? (
+                    <>
+                      <Leaf className="h-3.5 w-3.5 text-emerald-700" />
+                      允许后台温和节能
+                    </>
+                  ) : (
+                    <>
+                      <Gauge className="h-3.5 w-3.5 text-amber-700" />
+                      保持后台全速（免节能）
+                    </>
+                  )}
+                </ContextMenu.Item>
+              )}
+              {onTrimWorkingSet && (
+                <ContextMenu.Item
+                  onSelect={() => onTrimWorkingSet(card)}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-stone-600" />
+                  手动释放闲置内存
+                </ContextMenu.Item>
+              )}
+            </>
+          )}
           {card.payload.type === "pin_note" && (
             <>
               <ContextMenu.Item
@@ -954,4 +1373,4 @@ export function PileCard({
       </ContextMenu.Portal>
     </ContextMenu.Root>
   );
-}
+});

@@ -1,6 +1,7 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  CardPayload,
   DrawerCard,
   EdgeSide,
   ScreenRectPx,
@@ -14,11 +15,29 @@ export interface RuntimeInfo {
   side: EdgeSide;
 }
 
+export interface ShortcutConfig {
+  toggle_drawer: string;
+  stash_window: string;
+  capture_screen: string;
+}
+
+export const DEFAULT_SHORTCUTS: ShortcutConfig = {
+  toggle_drawer: "Alt+Q",
+  stash_window: "Alt+Shift+S",
+  capture_screen: "Alt+Shift+A",
+};
+
+export interface WindowSnapRect {
+  title: string;
+  rect: ScreenRectPx;
+}
+
 export interface CapturedFrameMeta {
   monitor_id: string;
   rect: ScreenRectPx;
   scale_factor: number;
   preview_data_url: string;
+  window_rects: WindowSnapRect[];
 }
 
 export interface CaptureCommitResult {
@@ -28,6 +47,21 @@ export interface CaptureCommitResult {
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export function blobImageUrl(hash?: string | null): string | null {
+  if (!hash || !isTauriRuntime()) return null;
+  return convertFileSrc(`${hash}.png`, "tdblob");
+}
+
+export function cardImageSrc(payload: CardPayload): string | null {
+  if (payload.type === "pin_image") {
+    return payload.preview_data_url ?? blobImageUrl(payload.blob_hash);
+  }
+  if (payload.type === "window") {
+    return payload.preview_data_url ?? blobImageUrl(payload.thumbnail_hash);
+  }
+  return null;
 }
 
 export async function ipcGetRuntimeInfo(): Promise<RuntimeInfo> {
@@ -66,9 +100,46 @@ export async function ipcCloseDrawer(): Promise<void> {
   await invoke("close_drawer");
 }
 
+export async function ipcGetShortcuts(): Promise<ShortcutConfig> {
+  if (!isTauriRuntime()) return DEFAULT_SHORTCUTS;
+  return invoke<ShortcutConfig>("get_shortcuts");
+}
+
+export async function ipcUpdateShortcuts(
+  config: ShortcutConfig,
+): Promise<ShortcutConfig> {
+  if (!isTauriRuntime()) return config;
+  return invoke<ShortcutConfig>("update_shortcuts", { config });
+}
+
+export async function ipcResetShortcuts(): Promise<ShortcutConfig> {
+  if (!isTauriRuntime()) return DEFAULT_SHORTCUTS;
+  return invoke<ShortcutConfig>("reset_shortcuts");
+}
+
+export async function ipcSetShortcutsPaused(paused: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_shortcuts_paused", { paused });
+}
+
+export async function ipcPickAndMigrateDataDir(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("pick_and_migrate_data_dir");
+}
+
+export async function ipcResetDataDir(): Promise<string> {
+  if (!isTauriRuntime()) return "C:\\Users\\Default\\.tuckDesk";
+  return invoke<string>("reset_data_dir");
+}
+
 export async function ipcListCards(): Promise<DrawerCard[] | null> {
   if (!isTauriRuntime()) return null;
   return invoke<DrawerCard[]>("list_cards");
+}
+
+export async function ipcGetCard(id: string): Promise<DrawerCard | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<DrawerCard | null>("get_card", { id });
 }
 
 export async function ipcUpsertCard(card: DrawerCard): Promise<void> {
@@ -91,6 +162,31 @@ export async function ipcPinCardToDesktop(card: DrawerCard): Promise<void> {
 export async function ipcUnpinCardToDrawer(cardId: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("unpin_card_to_drawer", { cardId });
+}
+
+export async function ipcAddFileLinks(paths: string[]): Promise<DrawerCard[]> {
+  if (!isTauriRuntime() || paths.length === 0) return [];
+  return invoke<DrawerCard[]>("add_file_links", { paths });
+}
+
+export async function ipcPickAndAddFileLinks(): Promise<DrawerCard[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<DrawerCard[]>("pick_and_add_file_links");
+}
+
+export async function ipcPasteClipboardFiles(): Promise<DrawerCard[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<DrawerCard[]>("paste_clipboard_files");
+}
+
+export async function ipcOpenFileLink(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("open_file_link", { path });
+}
+
+export async function ipcRevealFileLink(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("reveal_file_link", { path });
 }
 
 export async function ipcExportNoteFile(
@@ -147,15 +243,107 @@ export async function ipcCaptureScreenBegin(): Promise<CapturedFrameMeta | null>
   return invoke<CapturedFrameMeta>("capture_screen_begin");
 }
 
+export async function ipcGetPendingCapture(): Promise<CapturedFrameMeta | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<CapturedFrameMeta | null>("get_pending_capture");
+}
+
+export async function ipcCancelCapture(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("cancel_capture");
+}
+
+export async function ipcSetStickerClickThrough(
+  cardId: string,
+  enabled: boolean,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_sticker_click_through", { cardId, enabled });
+}
+
+export async function ipcCopyCardImageToClipboard(cardId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("copy_card_image_to_clipboard", { cardId });
+}
+
+export async function ipcCaptureRegionCopy(
+  region: ScreenRectPx,
+  annotatedPngBase64?: string | null,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("capture_region_copy", {
+    region,
+    annotatedPngBase64: annotatedPngBase64 ?? null,
+  });
+}
+
 export async function ipcCaptureRegionCommit(
   region: ScreenRectPx,
   pinImmediately: boolean,
+  annotatedPngBase64?: string | null,
 ): Promise<CaptureCommitResult | null> {
   if (!isTauriRuntime()) return null;
   return invoke<CaptureCommitResult>("capture_region_commit", {
     region,
     pinImmediately,
+    annotatedPngBase64: annotatedPngBase64 ?? null,
   });
+}
+
+export interface EcoSettings {
+  enabled: boolean;
+  exempt_exes: string[];
+}
+
+export async function ipcGetEcoSettings(): Promise<EcoSettings> {
+  if (!isTauriRuntime()) {
+    return { enabled: true, exempt_exes: [] };
+  }
+  return invoke<EcoSettings>("get_eco_settings");
+}
+
+export async function ipcSetBgEcoEnabled(enabled: boolean): Promise<EcoSettings> {
+  if (!isTauriRuntime()) {
+    return { enabled, exempt_exes: [] };
+  }
+  return invoke<EcoSettings>("set_bg_eco_enabled", { enabled });
+}
+
+export async function ipcToggleExeEcoExempt(
+  exePath: string,
+  exempt: boolean,
+): Promise<EcoSettings> {
+  if (!isTauriRuntime()) {
+    return { enabled: true, exempt_exes: exempt ? [exePath.toLowerCase()] : [] };
+  }
+  return invoke<EcoSettings>("toggle_exe_eco_exempt", { exePath, exempt });
+}
+
+export async function ipcTrimWindowWorkingSet(
+  identity: WindowIdentity,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("trim_window_working_set", { identity });
+}
+
+export async function ipcGetAutoStart(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("get_auto_start");
+}
+
+export async function ipcSetAutoStart(enabled: boolean): Promise<boolean> {
+  if (!isTauriRuntime()) return enabled;
+  return invoke<boolean>("set_auto_start", { enabled });
+}
+
+export async function ipcGetAutoOpenOnStash(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("get_auto_open_on_stash");
+}
+
+export async function ipcSetAutoOpenOnStash(enabled: boolean): Promise<boolean> {
+  if (!isTauriRuntime()) return enabled;
+  return invoke<boolean>("set_auto_open_on_stash", { enabled });
 }
 
 export async function onTauriEvent<T>(

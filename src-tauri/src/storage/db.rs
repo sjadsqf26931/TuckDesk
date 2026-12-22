@@ -61,6 +61,41 @@ impl DrawerDatabase {
         Ok(Self { conn })
     }
 
+    fn row_to_card(row: &rusqlite::Row<'_>) -> rusqlite::Result<DrawerCard> {
+        let kind_str: String = row.get(2)?;
+        let loc_str: String = row.get(3)?;
+        let payload_str: String = row.get(15)?;
+
+        let kind: CardKind =
+            serde_json::from_str(&format!("\"{kind_str}\"")).unwrap_or(CardKind::Pin);
+        let location: CardLocation =
+            serde_json::from_str(&format!("\"{loc_str}\"")).unwrap_or(CardLocation::Drawer);
+        let payload: CardPayload =
+            serde_json::from_str(&payload_str).unwrap_or(CardPayload::DropText {
+                content: String::new(),
+                is_url: false,
+            });
+
+        Ok(DrawerCard {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            kind,
+            location,
+            workspace_id: row.get(4)?,
+            sort_order: row.get(5)?,
+            pile_x: row.get(6)?,
+            pile_y: row.get(7)?,
+            z_index: row.get(8)?,
+            rotation: row.get(9)?,
+            scale: row.get::<_, f64>(10).unwrap_or(1.0).clamp(1.0, 2.2),
+            created_at: row.get(11)?,
+            updated_at: row.get(12)?,
+            is_starred: row.get::<_, i64>(13)? != 0,
+            expires_at: row.get(14)?,
+            payload,
+        })
+    }
+
     pub fn list_cards(&self) -> Result<Vec<DrawerCard>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, kind, location, workspace_id, sort_order,
@@ -70,46 +105,28 @@ impl DrawerDatabase {
              ORDER BY z_index ASC, created_at ASC",
         )?;
 
-        let rows = stmt.query_map([], |row| {
-            let kind_str: String = row.get(2)?;
-            let loc_str: String = row.get(3)?;
-            let payload_str: String = row.get(15)?;
-
-            let kind: CardKind =
-                serde_json::from_str(&format!("\"{kind_str}\"")).unwrap_or(CardKind::Pin);
-            let location: CardLocation =
-                serde_json::from_str(&format!("\"{loc_str}\"")).unwrap_or(CardLocation::Drawer);
-            let payload: CardPayload =
-                serde_json::from_str(&payload_str).unwrap_or(CardPayload::DropText {
-                    content: String::new(),
-                    is_url: false,
-                });
-
-            Ok(DrawerCard {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                kind,
-                location,
-                workspace_id: row.get(4)?,
-                sort_order: row.get(5)?,
-                pile_x: row.get(6)?,
-                pile_y: row.get(7)?,
-                z_index: row.get(8)?,
-                rotation: row.get(9)?,
-                scale: row.get::<_, f64>(10).unwrap_or(1.0).clamp(1.0, 2.2),
-                created_at: row.get(11)?,
-                updated_at: row.get(12)?,
-                is_starred: row.get::<_, i64>(13)? != 0,
-                expires_at: row.get(14)?,
-                payload,
-            })
-        })?;
+        let rows = stmt.query_map([], Self::row_to_card)?;
 
         let mut result = Vec::new();
         for card in rows {
             result.push(card?);
         }
         Ok(result)
+    }
+
+    pub fn get_card(&self, id: &str) -> Result<Option<DrawerCard>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, kind, location, workspace_id, sort_order,
+                    pile_x, pile_y, z_index, rotation, scale,
+                    created_at, updated_at, is_starred, expires_at, payload_json
+             FROM cards
+             WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query_map(params![id], Self::row_to_card)?;
+        match rows.next() {
+            Some(res) => Ok(Some(res?)),
+            None => Ok(None),
+        }
     }
 
     pub fn upsert_card(&self, card: &DrawerCard) -> Result<()> {
@@ -208,5 +225,10 @@ impl DrawerDatabase {
             params![key, value],
         )?;
         Ok(())
+    }
+
+    /// Flush all WAL frames into the main database file before copying/migrating.
+    pub fn checkpoint_wal(&self) {
+        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     }
 }

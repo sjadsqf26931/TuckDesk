@@ -9,10 +9,15 @@ interface ElasticOrbProps {
   children: React.ReactNode;
 }
 
+const MAX_PULL_DISTANCE = 68;
+const VISCOSITY_SCALE = 76;
+
 /**
  * Immersive turned-oak wooden marble resting quietly on the drawer floor:
  * - Same natural wood palette as the drawer so it blends seamlessly;
- * - Pullable with elastic rubber-band damping and springs back on release;
+ * - Radial asymptotic viscous damping: resistance rises smoothly with distance
+ *   and asymptotically clings near MAX_PULL_DISTANCE without a hard box wall;
+ * - Snaps back immediately with an elastic spring on release;
  * - Double-click activates its function.
  */
 export function ElasticOrb({
@@ -22,7 +27,7 @@ export function ElasticOrb({
   onDoubleActivate,
   children,
 }: ElasticOrbProps) {
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [offset, setOffset] = useState({ x: 0, y: 0, tension: 0 });
   const [dragging, setDragging] = useState(false);
   const [bouncing, setBouncing] = useState(false);
   const originRef = useRef<{ x: number; y: number } | null>(null);
@@ -38,9 +43,21 @@ export function ElasticOrb({
     if (!dragging || !originRef.current) return;
     const rawDx = e.clientX - originRef.current.x;
     const rawDy = e.clientY - originRef.current.y;
-    const damp = (v: number) =>
-      Math.sign(v) * Math.min(48, Math.pow(Math.abs(v), 0.78) * 2.0);
-    setOffset({ x: damp(rawDx), y: damp(rawDy) });
+    const rawDist = Math.hypot(rawDx, rawDy);
+    if (rawDist < 0.01) {
+      setOffset({ x: 0, y: 0, tension: 0 });
+      return;
+    }
+    // Asymptotic exponential resistance: smooth follow near center, progressively
+    // heavier viscous drag as distance grows, clinging asymptotically at MAX_PULL_DISTANCE.
+    const ratio = 1 - Math.exp(-rawDist / VISCOSITY_SCALE);
+    const pulledDist = MAX_PULL_DISTANCE * ratio;
+    const scale = pulledDist / rawDist;
+    setOffset({
+      x: rawDx * scale,
+      y: rawDy * scale,
+      tension: ratio,
+    });
   };
 
   const snapBack = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -50,7 +67,7 @@ export function ElasticOrb({
     }
     originRef.current = null;
     setDragging(false);
-    setOffset({ x: 0, y: 0 });
+    setOffset({ x: 0, y: 0, tension: 0 });
   };
 
   const handleDoubleClick = () => {
@@ -58,6 +75,12 @@ export function ElasticOrb({
     setTimeout(() => setBouncing(false), 220);
     onDoubleActivate();
   };
+
+  const activeScale = dragging
+    ? 1.06 + offset.tension * 0.05
+    : bouncing
+      ? 0.91
+      : 1;
 
   return (
     <Tooltip.Root>
@@ -68,11 +91,10 @@ export function ElasticOrb({
           onPointerMove={handlePointerMove}
           onPointerUp={snapBack}
           onPointerCancel={snapBack}
+          onLostPointerCapture={snapBack}
           onDoubleClick={handleDoubleClick}
           style={{
-            transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${
-              dragging ? 1.08 : bouncing ? 0.91 : 1
-            })`,
+            transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${activeScale})`,
           }}
           className={`wood-peg-orb ${
             dragging ? "dragging cursor-grabbing" : "cursor-grab"

@@ -16,9 +16,6 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $srcExe = "src-tauri\target\release\side-tray.exe"
 $dstDir = "dist-portable"
 New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
-if (-not (Test-Path "$dstDir\portable.flag")) {
-    "" | Set-Content -Path "$dstDir\portable.flag" -Encoding ASCII
-}
 
 $running = Get-Process -Name "SideTray*" -ErrorAction SilentlyContinue
 if ($running) {

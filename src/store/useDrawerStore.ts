@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { CardKind, CssRectDip, DrawerCard, EdgeSide } from "@/types/card";
+import type { CssRectDip, DrawerCard, DrawerFilter, EdgeSide } from "@/types/card";
 import {
   ipcDeleteCard,
   ipcListCards,
@@ -14,20 +14,20 @@ import { toggleTaskLine } from "@/lib/noteTasks";
 interface DrawerStore {
   side: EdgeSide;
   isSilent: boolean;
-  activeFilter: CardKind | "all";
+  activeFilter: DrawerFilter;
   cards: DrawerCard[];
   toast: string | null;
 
   hydrateFromBackend: () => Promise<void>;
   setSide: (side: EdgeSide) => void;
   setSilent: (silent: boolean) => void;
-  setActiveFilter: (filter: CardKind | "all") => void;
+  setActiveFilter: (filter: DrawerFilter) => void;
   setToast: (msg: string | null) => void;
 
   addQuickNote: (title: string, content: string) => void;
   addDroppedFiles: (files: { name: string; path: string; isDir?: boolean }[]) => void;
   receiveStashedCard: (card: DrawerCard) => void;
-  bringToFront: (id: string) => void;
+  bringToFront: (id: string, persist?: boolean) => void;
   moveCardInPile: (id: string, x: number, y: number, persist: boolean) => void;
   transformCardInPile: (
     id: string,
@@ -56,83 +56,96 @@ interface DrawerStore {
   removeCard: (id: string) => void;
 }
 
-const now = Date.now();
-
-const SEED_CARDS: DrawerCard[] = [
-  {
-    id: "card-note-1",
-    title: "欢迎使用 SideTray 物理抽屉",
-    kind: "pin",
-    location: "drawer",
-    workspace_id: "default",
-    sort_order: 0,
-    pile_x: 24,
-    pile_y: 24,
-    z_index: 2,
-    rotation: -1.4,
-    scale: 1,
-    created_at: now - 3600_000,
-    updated_at: now - 3600_000,
-    is_starred: true,
-    expires_at: null,
-    payload: {
-      type: "pin_note",
-      content:
-        "- [x] 鼠标快速撞击屏幕边框拉开抽屉\n- [ ] 指着软件按 Alt+Shift+S 收纳窗口\n- [ ] 把便签拖出抽屉边缘贴在桌面上\n- [ ] 点击上方编辑按钮修改内容或导出 .md/.txt",
-      language: null,
-      desktop_rect: { x: 180, y: 120, width: 320, height: 280 },
-      opacity: 0.98,
-    },
-  },
-  {
-    id: "card-note-2",
-    title: "常用调试命令便签",
-    kind: "pin",
-    location: "drawer",
-    workspace_id: "default",
-    sort_order: 1,
-    pile_x: 68,
-    pile_y: 165,
-    z_index: 3,
-    rotation: 1.8,
-    scale: 1,
-    created_at: now - 1800_000,
-    updated_at: now - 1800_000,
-    is_starred: false,
-    expires_at: null,
-    payload: {
-      type: "pin_note",
-      content: "curl -s http://localhost:8080/health | jq .",
-      language: "bash",
-      desktop_rect: { x: 140, y: 140, width: 290, height: 120 },
-      opacity: 0.95,
-    },
-  },
-];
-
-let hasHydratedOnce = false;
+const noteSaveTimers = new Map<string, number>();
+const lastLocalEditAt = new Map<string, number>();
+let hydrateInFlight = false;
+let hydratePending = false;
 
 export const useDrawerStore = create<DrawerStore>((set, get) => ({
   side: "right",
   isSilent: false,
   activeFilter: "all",
-  cards: SEED_CARDS,
+  cards: [],
   toast: null,
 
   hydrateFromBackend: async () => {
-    const persisted = await ipcListCards();
-    if (!persisted) return;
+    if (hydrateInFlight) {
+      hydratePending = true;
+      return;
+    }
+    hydrateInFlight = true;
+    try {
+      do {
+        hydratePending = false;
+        const persisted = await ipcListCards();
+        if (!persisted) continue;
 
-    const firstLaunchEmpty = !hasHydratedOnce && persisted.length === 0;
-    hasHydratedOnce = true;
-    if (firstLaunchEmpty) return;
-
-    set({
-      cards: persisted.map((c) => ({
-        ...c,
-        scale: typeof c.scale === "number" && Number.isFinite(c.scale) ? c.scale : 1,
-      })),
-    });
+        const currentById = new Map(get().cards.map((c) => [c.id, c]));
+        set({
+          cards: persisted.map((c) => {
+            const normalized: DrawerCard = {
+              ...c,
+              scale:
+                typeof c.scale === "number" && Number.isFinite(c.scale)
+                  ? c.scale
+                  : 1,
+            };
+            const existing = currentById.get(c.id);
+            const localTs = lastLocalEditAt.get(c.id) ?? 0;
+            const hasPendingSave = noteSaveTimers.has(c.id);
+            if (
+              existing &&
+              existing.location === normalized.location &&
+              existing.payload.type === "pin_note" &&
+              normalized.payload.type === "pin_note" &&
+              (hasPendingSave || normalized.updated_at <= localTs)
+            ) {
+              if (
+                existing.pile_x === normalized.pile_x &&
+                existing.pile_y === normalized.pile_y &&
+                existing.z_index === normalized.z_index &&
+                existing.scale === normalized.scale &&
+                existing.rotation === normalized.rotation &&
+                existing.is_starred === normalized.is_starred
+              ) {
+                return existing;
+              }
+              return {
+                ...normalized,
+                title: existing.title,
+                updated_at: Math.max(normalized.updated_at, existing.updated_at),
+                payload: {
+                  ...normalized.payload,
+                  content: existing.payload.content,
+                },
+              };
+            }
+            if (
+              existing &&
+              existing.updated_at === normalized.updated_at &&
+              existing.location === normalized.location &&
+              existing.pile_x === normalized.pile_x &&
+              existing.pile_y === normalized.pile_y &&
+              existing.z_index === normalized.z_index &&
+              existing.scale === normalized.scale &&
+              existing.rotation === normalized.rotation &&
+              existing.title === normalized.title &&
+              existing.is_starred === normalized.is_starred &&
+              existing.payload.type === normalized.payload.type &&
+              (existing.payload.type !== "window" ||
+                normalized.payload.type !== "window" ||
+                existing.payload.eco_throttled ===
+                  normalized.payload.eco_throttled)
+            ) {
+              return existing;
+            }
+            return normalized;
+          }),
+        });
+      } while (hydratePending);
+    } finally {
+      hydrateInFlight = false;
+    }
   },
 
   setSide: (side) => set({ side }),
@@ -225,15 +238,18 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
       };
     }),
 
-  bringToFront: (id) =>
+  bringToFront: (id, persist = true) =>
     set((state) => {
       const maxZ = state.cards.reduce((m, c) => Math.max(m, c.z_index), 1);
       const target = state.cards.find((c) => c.id === id);
-      if (!target || target.z_index === maxZ) return state;
+      if (!target || (target.z_index === maxZ && !target.justArrived)) return state;
+      const nextZ = target.z_index === maxZ ? maxZ : maxZ + 1;
       const cards = state.cards.map((c) => {
         if (c.id !== id) return c;
-        const updated = { ...c, z_index: maxZ + 1, justArrived: false };
-        void ipcUpsertCard(updated);
+        const updated = { ...c, z_index: nextZ, justArrived: false };
+        if (persist) {
+          void ipcUpsertCard(updated);
+        }
         return updated;
       });
       return { cards };
@@ -339,6 +355,11 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
 
   togglePinToDesktop: (id) =>
     set((state) => {
+      const pending = noteSaveTimers.get(id);
+      if (pending !== undefined) {
+        window.clearTimeout(pending);
+        noteSaveTimers.delete(id);
+      }
       const cards = state.cards.map((c) => {
         if (c.id !== id) return c;
         const nextLoc = c.location === "desktop" ? "drawer" : "desktop";
@@ -355,20 +376,35 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
 
   updateNoteCard: (id, title, content) =>
     set((state) => {
+      const ts = Date.now();
+      let updatedCard: DrawerCard | null = null;
       const cards = state.cards.map((c) => {
         if (c.id !== id || c.payload.type !== "pin_note") return c;
         const updated: DrawerCard = {
           ...c,
           title: title.trim() || "便签",
-          updated_at: Date.now(),
+          updated_at: ts,
           payload: {
             ...c.payload,
             content,
           },
         };
-        void ipcUpsertCard(updated);
+        updatedCard = updated;
         return updated;
       });
+      if (updatedCard) {
+        lastLocalEditAt.set(id, ts);
+        const prevTimer = noteSaveTimers.get(id);
+        if (prevTimer !== undefined) {
+          window.clearTimeout(prevTimer);
+        }
+        const toSave = updatedCard;
+        const timer = window.setTimeout(() => {
+          noteSaveTimers.delete(id);
+          void ipcUpsertCard(toSave);
+        }, 220);
+        noteSaveTimers.set(id, timer);
+      }
       return { cards };
     }),
 
@@ -448,6 +484,12 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
 
   removeCard: (id) =>
     set((state) => {
+      const pending = noteSaveTimers.get(id);
+      if (pending !== undefined) {
+        window.clearTimeout(pending);
+        noteSaveTimers.delete(id);
+      }
+      lastLocalEditAt.delete(id);
       void ipcDeleteCard(id);
       return { cards: state.cards.filter((c) => c.id !== id) };
     }),

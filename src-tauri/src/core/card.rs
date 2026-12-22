@@ -48,6 +48,8 @@ pub enum CardPayload {
         file_path: String,
         display_name: String,
         is_dir: bool,
+        #[serde(default)]
+        icon_data_url: Option<String>,
     },
     DropText {
         content: String,
@@ -59,6 +61,10 @@ pub enum CardPayload {
         thumbnail_hash: Option<String>,
         #[serde(default)]
         preview_data_url: Option<String>,
+        #[serde(default)]
+        icon_data_url: Option<String>,
+        #[serde(default)]
+        eco_throttled: bool,
     },
     /// Least-privilege action definition: explicit executable + arg list (no raw shell string).
     Action {

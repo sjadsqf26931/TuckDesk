@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import {
+  getCurrentWindow,
+  LogicalPosition,
+  LogicalSize,
+} from "@tauri-apps/api/window";
 import {
   CheckCheck,
   ChevronDown,
@@ -12,8 +16,11 @@ import {
 } from "lucide-react";
 import { InlineNoteEditor } from "@/components/InlineNoteEditor";
 import {
+  cardImageSrc,
+  ipcCopyCardImageToClipboard,
   ipcExportNoteFile,
-  ipcListCards,
+  ipcGetCard,
+  ipcSetStickerClickThrough,
   ipcUnpinCardToDrawer,
   ipcUpsertCard,
   isTauriRuntime,
@@ -33,6 +40,19 @@ type ResizeDirection =
   | "West";
 
 const COLLAPSED_HEIGHT = 38;
+const IMAGE_BORDER_TOTAL = 8; // 4px border on each side
+
+type ImageCornerDir = "nw" | "ne" | "sw" | "se";
+
+const IMAGE_CORNER_HANDLES: Array<{
+  dir: ImageCornerDir;
+  className: string;
+}> = [
+  { dir: "nw", className: "top-0 left-0 h-4 w-4 cursor-nwse-resize z-30" },
+  { dir: "ne", className: "top-0 right-0 h-4 w-4 cursor-nesw-resize z-30" },
+  { dir: "sw", className: "bottom-0 left-0 h-4 w-4 cursor-nesw-resize z-30" },
+  { dir: "se", className: "bottom-0 right-0 h-4 w-4 cursor-nwse-resize z-30" },
+];
 
 const RESIZE_HANDLES: Array<{
   dir: ResizeDirection;
@@ -59,6 +79,7 @@ export function StickerCanvasApp() {
   const [editingTitle, setEditingTitle] = useState(false);
   const [addTaskSignal, setAddTaskSignal] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
+  const [isGhost, setIsGhost] = useState(false);
   const [exportFeedback, setExportFeedback] = useState<string | null>(null);
 
   const cardRef = useRef<DrawerCard | null>(null);
@@ -66,10 +87,16 @@ export function StickerCanvasApp() {
   const collapsedRef = useRef(false);
   collapsedRef.current = collapsed;
   const unpinningRef = useRef(false);
+  const isHoveredRef = useRef(false);
+  const isFocusedRef = useRef(false);
+  const isGhostRef = useRef(false);
+  isGhostRef.current = isGhost;
+  const fadeTimerRef = useRef<number | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const expandedHeightRef = useRef(280);
   const saveRectTimerRef = useRef<number | null>(null);
   const saveContentTimerRef = useRef<number | null>(null);
+  const lastLocalEditAtRef = useRef(0);
 
   useEffect(() => {
     if (editingTitle && titleInputRef.current) {
@@ -78,11 +105,122 @@ export function StickerCanvasApp() {
     }
   }, [editingTitle]);
 
+  const cancelFade = useCallback(() => {
+    if (fadeTimerRef.current !== null) {
+      window.clearTimeout(fadeTimerRef.current);
+      fadeTimerRef.current = null;
+    }
+    if (isGhostRef.current && cardId) {
+      void ipcSetStickerClickThrough(cardId, false);
+    }
+    setIsGhost(false);
+  }, [cardId]);
+
+  const scheduleFade = useCallback(() => {
+    if (fadeTimerRef.current !== null) {
+      window.clearTimeout(fadeTimerRef.current);
+      fadeTimerRef.current = null;
+    }
+    if (isHoveredRef.current || isFocusedRef.current || isGhostRef.current) return;
+    fadeTimerRef.current = window.setTimeout(() => {
+      fadeTimerRef.current = null;
+      if (!isHoveredRef.current && !isFocusedRef.current && cardId) {
+        isGhostRef.current = true;
+        setIsGhost(true);
+        void ipcSetStickerClickThrough(cardId, true);
+      }
+    }, 2000);
+  }, [cardId]);
+
+  // Auto-fade floating note card to 30% opacity + click-through 2s after pointer & focus leave.
+  // While in ghost mode, single-click / scroll / hover pass right through; ONLY double-click wakes it.
+  useEffect(() => {
+    if (card?.payload.type !== "pin_note") return;
+
+    const onWindowBlur = () => {
+      isFocusedRef.current = false;
+      if (!isHoveredRef.current) {
+        scheduleFade();
+      }
+    };
+    const onDocMouseLeave = () => {
+      isHoveredRef.current = false;
+      scheduleFade();
+    };
+    const onDocMouseEnter = () => {
+      if (isGhostRef.current) return;
+      isHoveredRef.current = true;
+      cancelFade();
+    };
+
+    let unlistenWake: (() => void) | null = null;
+    void onTauriEvent<string>("sidetray://sticker-wake", (wokenId) => {
+      if (wokenId === cardId) {
+        isGhostRef.current = false;
+        isHoveredRef.current = true;
+        isFocusedRef.current = true;
+        cancelFade();
+      }
+    }).then((fn) => {
+      unlistenWake = fn;
+    });
+
+    scheduleFade();
+    window.addEventListener("blur", onWindowBlur);
+    document.addEventListener("mouseleave", onDocMouseLeave);
+    document.addEventListener("mouseenter", onDocMouseEnter);
+    return () => {
+      unlistenWake?.();
+      if (fadeTimerRef.current !== null) {
+        window.clearTimeout(fadeTimerRef.current);
+        fadeTimerRef.current = null;
+      }
+      window.removeEventListener("blur", onWindowBlur);
+      document.removeEventListener("mouseleave", onDocMouseLeave);
+      document.removeEventListener("mouseenter", onDocMouseEnter);
+    };
+  }, [card?.payload.type, cardId, cancelFade, scheduleFade]);
+
+  // Support Ctrl+C to copy a focused desktop pinned screenshot directly to clipboard
+  useEffect(() => {
+    if (card?.payload.type !== "pin_image") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        void ipcCopyCardImageToClipboard(card.id);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [card?.id, card?.payload.type]);
+
   const loadCard = useCallback(async () => {
     if (!cardId) return;
-    const all = await ipcListCards();
-    const found = all?.find((c) => c.id === cardId) ?? null;
+    const found = await ipcGetCard(cardId);
     if (found) {
+      if (found.location !== "desktop") {
+        unpinningRef.current = true;
+        if (saveRectTimerRef.current !== null) {
+          window.clearTimeout(saveRectTimerRef.current);
+          saveRectTimerRef.current = null;
+        }
+        if (saveContentTimerRef.current !== null) {
+          window.clearTimeout(saveContentTimerRef.current);
+          saveContentTimerRef.current = null;
+        }
+        return;
+      }
+      if (
+        cardRef.current !== null &&
+        (saveContentTimerRef.current !== null ||
+          found.updated_at <= lastLocalEditAtRef.current)
+      ) {
+        return;
+      }
+      lastLocalEditAtRef.current = Math.max(
+        lastLocalEditAtRef.current,
+        found.updated_at,
+      );
       setCard(found);
       setTitleDraft(found.title);
       if (
@@ -189,6 +327,10 @@ export function StickerCanvasApp() {
 
   const scheduleSaveCard = useCallback((updated: DrawerCard, immediate = false) => {
     if (unpinningRef.current) return;
+    lastLocalEditAtRef.current = Math.max(
+      lastLocalEditAtRef.current,
+      updated.updated_at,
+    );
     setCard(updated);
     if (saveContentTimerRef.current !== null) {
       window.clearTimeout(saveContentTimerRef.current);
@@ -224,8 +366,12 @@ export function StickerCanvasApp() {
 
   const handleCommitTitle = () => {
     setEditingTitle(false);
-    if (!card || card.payload.type !== "pin_note") return;
-    const clean = titleDraft.trim() || "便签";
+    if (!card) return;
+    if (card.payload.type !== "pin_note" && card.payload.type !== "pin_image") {
+      return;
+    }
+    const clean =
+      titleDraft.trim() || (card.payload.type === "pin_image" ? "截图" : "便签");
     setTitleDraft(clean);
     if (clean === card.title) return;
     scheduleSaveCard(
@@ -332,6 +478,93 @@ export function StickerCanvasApp() {
     }
   };
 
+  // Aspect-ratio-locked proportional corner resize for desktop screenshots
+  const handleImageCornerResizeDown = async (
+    e: React.PointerEvent<HTMLDivElement>,
+    dir: ImageCornerDir,
+  ) => {
+    if (e.button !== 0 || !card || card.payload.type !== "pin_image") return;
+    e.stopPropagation();
+    if (!isTauriRuntime()) return;
+
+    const appWin = getCurrentWindow();
+    const aspect =
+      card.payload.width > 0 && card.payload.height > 0
+        ? card.payload.width / card.payload.height
+        : 1;
+
+    const [pos, size, scale] = await Promise.all([
+      appWin.outerPosition(),
+      appWin.outerSize(),
+      appWin.scaleFactor(),
+    ]);
+    const factor = scale || 1;
+    const startX = pos.x / factor;
+    const startY = pos.y / factor;
+    const startW = size.width / factor;
+    const startH = size.height / factor;
+    const startScreenX = e.screenX;
+    const startScreenY = e.screenY;
+
+    const minW = Math.max(88, Math.round(60 * aspect) + IMAGE_BORDER_TOTAL);
+    const maxW = Math.min(1600, Math.round(1080 * aspect) + IMAGE_BORDER_TOTAL);
+
+    let rafId: number | null = null;
+    let latestScreenX = startScreenX;
+    let latestScreenY = startScreenY;
+
+    const applyResize = () => {
+      rafId = null;
+      const dx = latestScreenX - startScreenX;
+      const dy = latestScreenY - startScreenY;
+
+      // Signed outward delta along both axes so dragging diagonally feels 1:1
+      const signedDx = dir.includes("e") ? dx : -dx;
+      const signedDy = dir.includes("s") ? dy : -dy;
+      const deltaW =
+        Math.abs(signedDx) >= Math.abs(signedDy * aspect)
+          ? signedDx
+          : signedDy * aspect;
+
+      const nextW = Math.round(
+        Math.min(maxW, Math.max(minW, startW + deltaW)),
+      );
+      const nextH = Math.round(
+        (nextW - IMAGE_BORDER_TOTAL) / aspect + IMAGE_BORDER_TOTAL,
+      );
+
+      const nextX = dir.includes("w") ? Math.round(startX + (startW - nextW)) : Math.round(startX);
+      const nextY = dir.includes("n") ? Math.round(startY + (startH - nextH)) : Math.round(startY);
+
+      if (dir.includes("w") || dir.includes("n")) {
+        void appWin.setPosition(new LogicalPosition(nextX, nextY));
+      }
+      void appWin.setSize(new LogicalSize(nextW, nextH));
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      latestScreenX = ev.screenX;
+      latestScreenY = ev.screenY;
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(applyResize);
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        applyResize();
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
   const handleHideToDrawer = () => {
     if (!card) return;
     unpinningRef.current = true;
@@ -355,13 +588,77 @@ export function StickerCanvasApp() {
   }
 
   const isNote = card.payload.type === "pin_note";
+  const isImage = card.payload.type === "pin_image";
   const taskStats =
     card.payload.type === "pin_note"
       ? countNoteTasks(card.payload.content)
       : { done: 0, total: 0 };
 
+  // Proportional-only floating screenshot with crisp 4px warm-oak frame & circular top-right hide button
+  if (isImage && card.payload.type === "pin_image") {
+    const imageSrc = cardImageSrc(card.payload);
+    return (
+      <div
+        onPointerDown={handleStartDrag}
+        className="group/win relative h-screen w-screen cursor-grab overflow-hidden border-[4px] border-[#b89f7d]/92 bg-stone-900/18 shadow-[0_6px_18px_rgba(32,22,12,0.28)] select-none active:cursor-grabbing"
+      >
+        {IMAGE_CORNER_HANDLES.map((h) => (
+          <div
+            key={h.dir}
+            onPointerDown={(e) => void handleImageCornerResizeDown(e, h.dir)}
+            title="拖动四角等比例缩放"
+            className={`absolute ${h.className}`}
+          />
+        ))}
+
+        {imageSrc && (
+          <img
+            src={imageSrc}
+            alt={card.title}
+            decoding="async"
+            draggable={false}
+            className="h-full w-full object-fill"
+          />
+        )}
+
+        {/* Clearly visible circular hide button tucked inside top-right corner of the image */}
+        <button
+          type="button"
+          onClick={handleHideToDrawer}
+          title="隐藏（收回抽屉）"
+          className="absolute top-2 right-2 z-40 flex h-8 w-8 items-center justify-center rounded-full border border-white/65 bg-stone-900/82 text-white opacity-92 shadow-[0_2px_10px_rgba(0,0,0,0.45)] backdrop-blur-xs transition-all duration-150 hover:scale-110 hover:border-amber-200 hover:bg-amber-800 hover:opacity-100"
+        >
+          <EyeOff className="h-4 w-4 stroke-[2.2]" />
+        </button>
+      </div>
+    );
+  }
+
   return (
-    <div className="group/win relative flex h-screen w-screen flex-col overflow-hidden border border-[#d6c5ad] bg-[#fffdf7] text-stone-800 shadow-[0_8px_24px_rgba(52,38,22,0.22)] select-none">
+    <div
+      onPointerEnter={() => {
+        if (isGhostRef.current) return;
+        isHoveredRef.current = true;
+        cancelFade();
+      }}
+      onPointerLeave={() => {
+        isHoveredRef.current = false;
+        scheduleFade();
+      }}
+      onFocusCapture={() => {
+        if (isGhostRef.current) return;
+        isFocusedRef.current = true;
+        cancelFade();
+      }}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          isFocusedRef.current = false;
+          scheduleFade();
+        }
+      }}
+      style={{ opacity: isGhost ? 0.3 : 1 }}
+      className="group/win relative flex h-screen w-screen flex-col overflow-hidden border border-[#d6c5ad] bg-[#fffdf7] text-stone-800 shadow-[0_8px_24px_rgba(52,38,22,0.22)] transition-opacity duration-500 ease-out select-none"
+    >
       {/* Native 8-direction resize handles (disabled while rolled up to 38px bar) */}
       {!collapsed &&
         RESIZE_HANDLES.map((h) => (
@@ -401,7 +698,7 @@ export function StickerCanvasApp() {
             <span
               onDoubleClick={(e) => {
                 e.stopPropagation();
-                if (isNote) setEditingTitle(true);
+                setEditingTitle(true);
               }}
               title="按住拖动窗口，双击修改标题"
               className="min-w-0 flex-1 truncate text-xs font-semibold text-stone-800"
@@ -514,13 +811,17 @@ export function StickerCanvasApp() {
 
       {!collapsed &&
         card.payload.type === "pin_image" &&
-        card.payload.preview_data_url && (
-          <div className="flex min-h-0 flex-1 items-center justify-center bg-[#faf6ee] p-2">
+        cardImageSrc(card.payload) && (
+          <div
+            onPointerDown={handleStartDrag}
+            className="flex min-h-0 flex-1 cursor-grab items-center justify-center overflow-hidden bg-[#f7f2e8] p-1 active:cursor-grabbing"
+          >
             <img
-              src={card.payload.preview_data_url}
+              src={cardImageSrc(card.payload)!}
               alt={card.title}
+              decoding="async"
               draggable={false}
-              className="max-h-full max-w-full object-contain"
+              className="h-full w-full object-contain"
             />
           </div>
         )}

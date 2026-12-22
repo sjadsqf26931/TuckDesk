@@ -19,6 +19,7 @@ export default defineConfig({
         drawer: resolve(__dirname, "index.html"),
         stickerCanvas: resolve(__dirname, "sticker-canvas.html"),
         captureOverlay: resolve(__dirname, "capture-overlay.html"),
+        stashBeacon: resolve(__dirname, "stash-beacon.html"),
       },
     },
   },

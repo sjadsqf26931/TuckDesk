@@ -1,8 +1,7 @@
 use std::fs;
-use std::io::Cursor;
 use std::path::Path;
-use base64::Engine as _;
-use image::{DynamicImage, ImageFormat, RgbaImage};
+use image::codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder};
+use image::{DynamicImage, ExtendedColorType, ImageEncoder, RgbaImage};
 use serde::{Deserialize, Serialize};
 
 use crate::native::coords::WorkspaceRectPx;
@@ -23,12 +22,22 @@ pub struct WindowIdentity {
     pub flags: u32,
 }
 
+/// Pre-drag window placement snapshot captured before the user drags a window to the stash beacon,
+/// so restoring it later returns it to its original position rather than beside the beacon.
+#[derive(Debug, Clone, Copy)]
+pub struct SavedPlacement {
+    pub normal_position: WorkspaceRectPx,
+    pub show_cmd: u32,
+    pub flags: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StashedWindowResult {
     pub identity: WindowIdentity,
     pub title: String,
     pub thumbnail_hash: Option<String>,
     pub preview_data_url: Option<String>,
+    pub icon_data_url: Option<String>,
 }
 
 fn load_journal(journal_path: &Path) -> Vec<WindowIdentity> {
@@ -95,10 +104,7 @@ fn read_process_identity(pid: u32) -> Result<(u64, String), String> {
 }
 
 #[cfg(target_os = "windows")]
-fn capture_window_thumbnail(
-    hwnd: windows::Win32::Foundation::HWND,
-    blob_store: &BlobStore,
-) -> (Option<String>, Option<String>) {
+fn grab_window_pixels(hwnd: windows::Win32::Foundation::HWND) -> Option<RgbaImage> {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
@@ -111,17 +117,17 @@ fn capture_window_thumbnail(
     unsafe {
         let mut rect = RECT::default();
         if GetWindowRect(hwnd, &mut rect).is_err() {
-            return (None, None);
+            return None;
         }
         let width = (rect.right - rect.left).max(1) as u32;
         let height = (rect.bottom - rect.top).max(1) as u32;
         if width < 16 || height < 16 {
-            return (None, None);
+            return None;
         }
 
         let hdc_screen = GetDC(hwnd);
         if hdc_screen.is_invalid() {
-            return (None, None);
+            return None;
         }
         let hdc_mem = CreateCompatibleDC(hdc_screen);
         let hbm = CreateCompatibleBitmap(hdc_screen, width as i32, height as i32);
@@ -172,7 +178,7 @@ fn capture_window_thumbnail(
         ReleaseDC(hwnd, hdc_screen);
 
         if lines == 0 {
-            return (None, None);
+            return None;
         }
 
         for px in pixels.chunks_exact_mut(4) {
@@ -180,59 +186,67 @@ fn capture_window_thumbnail(
             px[3] = 255;
         }
 
-        let Some(rgba) = RgbaImage::from_raw(width, height, pixels) else {
-            return (None, None);
-        };
-
-        let img = if width > 560 {
-            let new_h = ((height as f64 / width as f64) * 560.0).round() as u32;
-            DynamicImage::ImageRgba8(rgba).thumbnail(560, new_h.max(1))
-        } else {
-            DynamicImage::ImageRgba8(rgba)
-        };
-
-        let mut png_bytes = Vec::new();
-        if img
-            .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
-            .is_err()
-        {
-            return (None, None);
-        }
-
-        let hash = blob_store.put(&png_bytes, "png").ok().map(|(h, _)| h);
-        let data_url = format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(&png_bytes)
-        );
-        (hash, Some(data_url))
+        RgbaImage::from_raw(width, height, pixels)
     }
 }
 
-/// Stash the top-level window currently under the mouse cursor:
-/// 1. Resolve root owner HWND under cursor (filter desktop, taskbar, self, and elevated UIPI windows)
+pub fn encode_thumbnail(rgba: RgbaImage, blob_store: &BlobStore) -> Option<String> {
+    let width = rgba.width();
+    let height = rgba.height();
+    let img = if width > 1600 {
+        let new_h = ((height as f64 / width as f64) * 1600.0).round() as u32;
+        DynamicImage::ImageRgba8(rgba).resize(
+            1600,
+            new_h.max(1),
+            image::imageops::FilterType::Triangle,
+        )
+    } else {
+        DynamicImage::ImageRgba8(rgba)
+    };
+
+    let rgb = img.to_rgb8();
+    let mut png_bytes = Vec::new();
+    let encoder =
+        PngEncoder::new_with_quality(&mut png_bytes, CompressionType::Fast, PngFilterType::Sub);
+    if encoder
+        .write_image(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            ExtendedColorType::Rgb8,
+        )
+        .is_err()
+    {
+        return None;
+    }
+
+    blob_store.put(&png_bytes, "png").ok().map(|(h, _)| h)
+}
+
+/// Stash a specific top-level HWND (used by both Alt+Shift+S and 1/16 edge-peek drag-to-stash):
+/// 1. Resolve root owner HWND (filter desktop, taskbar, self, and elevated UIPI windows)
 /// 2. Capture strong identity + WINDOWPLACEMENT + live PrintWindow screenshot
 /// 3. Persist recovery record BEFORE hiding
-/// 4. Hide window and VERIFY !IsWindowVisible(hwnd) — if UIPI blocked SW_HIDE (e.g. Task Manager),
+/// 4. Hide window and VERIFY !IsWindowVisible(hwnd) — if UIPI blocked SW_HIDE,
 ///    rollback journal immediately and return a clear error.
 #[cfg(target_os = "windows")]
-pub fn stash_window_under_cursor(
+pub fn stash_specific_hwnd(
+    raw_hwnd: isize,
+    pre_drag_placement: Option<SavedPlacement>,
     blob_store: &BlobStore,
     journal_path: &Path,
 ) -> Result<StashedWindowResult, String> {
-    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetClassNameW, GetCursorPos, GetWindowPlacement, GetWindowTextW,
-        GetWindowThreadProcessId, IsWindowVisible, ShowWindow, WindowFromPoint, GA_ROOT,
-        GA_ROOTOWNER, SW_HIDE, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT,
+        GetAncestor, GetClassNameW, GetWindowPlacement, GetWindowTextW, GetWindowThreadProcessId,
+        IsWindowVisible, ShowWindow, GA_ROOT, GA_ROOTOWNER, SW_HIDE, SW_SHOWMAXIMIZED,
+        SW_SHOWNORMAL, WINDOWPLACEMENT,
     };
 
     unsafe {
-        let mut pt = POINT::default();
-        GetCursorPos(&mut pt).map_err(|e| format!("GetCursorPos failed: {e}"))?;
-
-        let raw = WindowFromPoint(pt);
+        let raw = HWND(raw_hwnd as *mut _);
         if raw.0.is_null() {
-            return Err("未检测到光标下的窗口".to_string());
+            return Err("未检测到目标窗口".to_string());
         }
         let root_owner = GetAncestor(raw, GA_ROOTOWNER);
         let hwnd = if !root_owner.0.is_null() && IsWindowVisible(root_owner).as_bool() {
@@ -242,7 +256,7 @@ pub fn stash_window_under_cursor(
         };
 
         if hwnd.0.is_null() || !IsWindowVisible(hwnd).as_bool() {
-            return Err("光标下没有可收纳的可见顶层窗口".to_string());
+            return Err("目标不是可收纳的可见顶层窗口".to_string());
         }
 
         let mut pid: u32 = 0;
@@ -279,25 +293,35 @@ pub fn stash_window_under_cursor(
             title
         };
 
-        let mut wp = WINDOWPLACEMENT {
-            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
-            ..Default::default()
-        };
-        GetWindowPlacement(hwnd, &mut wp)
-            .map_err(|e| format!("GetWindowPlacement failed: {e}"))?;
-
-        // Normalize showCmd so we never record SW_HIDE (0) as the restore command
-        let saved_show_cmd = if wp.showCmd == SW_SHOWMAXIMIZED.0 as u32 {
-            SW_SHOWMAXIMIZED.0 as u32
+        let (normal_position, saved_show_cmd, saved_flags) = if let Some(pre) = pre_drag_placement {
+            let cmd = if pre.show_cmd == SW_SHOWMAXIMIZED.0 as u32 {
+                SW_SHOWMAXIMIZED.0 as u32
+            } else {
+                SW_SHOWNORMAL.0 as u32
+            };
+            (pre.normal_position, cmd, pre.flags)
         } else {
-            SW_SHOWNORMAL.0 as u32
-        };
+            let mut wp = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            GetWindowPlacement(hwnd, &mut wp)
+                .map_err(|e| format!("GetWindowPlacement failed: {e}"))?;
 
-        let normal_position = WorkspaceRectPx {
-            x: wp.rcNormalPosition.left,
-            y: wp.rcNormalPosition.top,
-            width: (wp.rcNormalPosition.right - wp.rcNormalPosition.left).max(1) as u32,
-            height: (wp.rcNormalPosition.bottom - wp.rcNormalPosition.top).max(1) as u32,
+            // Normalize showCmd so we never record SW_HIDE (0) as the restore command
+            let cmd = if wp.showCmd == SW_SHOWMAXIMIZED.0 as u32 {
+                SW_SHOWMAXIMIZED.0 as u32
+            } else {
+                SW_SHOWNORMAL.0 as u32
+            };
+
+            let pos = WorkspaceRectPx {
+                x: wp.rcNormalPosition.left,
+                y: wp.rcNormalPosition.top,
+                width: (wp.rcNormalPosition.right - wp.rcNormalPosition.left).max(1) as u32,
+                height: (wp.rcNormalPosition.bottom - wp.rcNormalPosition.top).max(1) as u32,
+            };
+            (pos, cmd, wp.flags.0)
         };
 
         let identity = WindowIdentity {
@@ -308,11 +332,11 @@ pub fn stash_window_under_cursor(
             class_name,
             normal_position,
             show_cmd: saved_show_cmd,
-            flags: wp.flags.0,
+            flags: saved_flags,
         };
 
-        // 1. Capture live screenshot BEFORE hiding the window
-        let (thumbnail_hash, preview_data_url) = capture_window_thumbnail(hwnd, blob_store);
+        // 1. Grab raw pixels quickly BEFORE hiding the window (no PNG encode yet)
+        let grabbed_rgba = grab_window_pixels(hwnd);
 
         // 2. Persist recovery record atomically BEFORE calling SW_HIDE
         let mut journal = load_journal(journal_path);
@@ -320,11 +344,11 @@ pub fn stash_window_under_cursor(
         journal.push(identity.clone());
         save_journal_atomic(journal_path, &journal)?;
 
-        // 3. Hide window from desktop & taskbar and VERIFY it actually became hidden
+        // 3. Hide window immediately so user gets instant feedback, then VERIFY !IsWindowVisible
         let _ = ShowWindow(hwnd, SW_HIDE);
 
         if IsWindowVisible(hwnd).as_bool() {
-            // UIPI / elevated process rejected SW_HIDE — rollback immediately
+            // UIPI / elevated process rejected SW_HIDE — rollback immediately without encoding
             remove_from_journal(journal_path, identity.hwnd);
             return Err(format!(
                 "无法隐藏「{}」（可能是管理员权限或系统受保护窗口）",
@@ -332,12 +356,49 @@ pub fn stash_window_under_cursor(
             ));
         }
 
+        // 4. Encode thumbnail AFTER window is already hidden (fast Triangle + Fast PNG, no base64)
+        let thumbnail_hash = grabbed_rgba.and_then(|rgba| encode_thumbnail(rgba, blob_store));
+        let icon_data_url =
+            crate::native::file_icon::extract_exe_icon_data_url_cached(&identity.exe_path);
+
         Ok(StashedWindowResult {
             identity,
             title,
             thumbnail_hash,
-            preview_data_url,
+            preview_data_url: None,
+            icon_data_url,
         })
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn stash_specific_hwnd(
+    _raw_hwnd: isize,
+    _pre_drag_placement: Option<SavedPlacement>,
+    _blob_store: &BlobStore,
+    _journal_path: &Path,
+) -> Result<StashedWindowResult, String> {
+    Err("Window stashing is only supported on Windows".to_string())
+}
+
+/// Stash the top-level window currently under the mouse cursor.
+#[cfg(target_os = "windows")]
+pub fn stash_window_under_cursor(
+    blob_store: &BlobStore,
+    journal_path: &Path,
+) -> Result<StashedWindowResult, String> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, WindowFromPoint};
+
+    unsafe {
+        let mut pt = POINT::default();
+        GetCursorPos(&mut pt).map_err(|e| format!("GetCursorPos failed: {e}"))?;
+
+        let raw = WindowFromPoint(pt);
+        if raw.0.is_null() {
+            return Err("未检测到光标下的窗口".to_string());
+        }
+        stash_specific_hwnd(raw.0 as isize, None, blob_store, journal_path)
     }
 }
 

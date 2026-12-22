@@ -1,44 +1,164 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import {
+  AppWindow,
   BellOff,
   BellRing,
+  CalendarDays,
+  FilePlus2,
+  FileText,
+  FolderOpen,
+  Image as ImageIcon,
+  Keyboard,
   Layers,
   LayoutGrid,
+  Leaf,
   ListTodo,
   PanelLeft,
   PanelRight,
   Plus,
+  Power,
   RotateCcw,
   Settings,
+  StickyNote,
   X,
 } from "lucide-react";
 import { useDrawerStore } from "@/store/useDrawerStore";
 import {
+  DEFAULT_SHORTCUTS,
+  ipcAddFileLinks,
   ipcCloseDrawer,
   ipcCommitDrawerWidth,
+  ipcCopyCardImageToClipboard,
   ipcExportNoteFile,
+  ipcGetAutoOpenOnStash,
+  ipcGetAutoStart,
+  ipcGetEcoSettings,
   ipcGetRuntimeInfo,
+  ipcGetShortcuts,
+  ipcOpenFileLink,
+  ipcPasteClipboardFiles,
+  ipcPickAndAddFileLinks,
+  ipcPickAndMigrateDataDir,
+  ipcResetDataDir,
+  ipcResetShortcuts,
   ipcResizeDrawerByCursor,
+  ipcRevealFileLink,
+  ipcSetAutoOpenOnStash,
+  ipcSetAutoStart,
+  ipcSetBgEcoEnabled,
   ipcSetCardDragging,
   ipcSetDockSide,
   ipcSetManualSilent,
+  ipcSetShortcutsPaused,
+  ipcToggleExeEcoExempt,
+  ipcTrimWindowWorkingSet,
+  ipcUpdateShortcuts,
+  isTauriRuntime,
   onTauriEvent,
+  type EcoSettings,
+  type ShortcutConfig,
 } from "@/lib/ipc";
 import { appendTaskLine } from "@/lib/noteTasks";
-import type { CardKind, DrawerCard, EdgeSide } from "@/types/card";
+import type { DrawerCard, DrawerFilter, EdgeSide } from "@/types/card";
 import { ElasticOrb } from "./ElasticOrb";
+import {
+  DateHeatmapPopover,
+  formatCompactDate,
+  formatDateWithWeekday,
+  getTodayDateKey,
+  toLocalDateKey,
+  type DateFilterMode,
+} from "./DateHeatmapPopover";
 import { PileCard } from "./PileCard";
 
-const FILTER_CYCLE: (CardKind | "all")[] = ["all", "window", "pin", "drop"];
-const FILTER_LABEL: Record<CardKind | "all", string> = {
+const FILTER_OPTIONS: Array<{
+  key: DrawerFilter;
+  label: string;
+  icon: typeof Layers;
+}> = [
+  { key: "all", label: "全部", icon: Layers },
+  { key: "window", label: "软件", icon: AppWindow },
+  { key: "note", label: "便签", icon: StickyNote },
+  { key: "image", label: "截图", icon: ImageIcon },
+  { key: "drop", label: "文件", icon: FileText },
+];
+
+const FILTER_LABEL: Record<DrawerFilter, string> = {
   all: "全部",
   window: "软件",
-  pin: "贴纸",
+  note: "便签",
+  image: "截图",
   drop: "文件",
-  action: "快捷",
 };
+
+type ShortcutActionKey = keyof ShortcutConfig;
+
+const SHORTCUT_ITEMS: Array<{ key: ShortcutActionKey; label: string }> = [
+  { key: "toggle_drawer", label: "打开 / 收起抽屉" },
+  { key: "stash_window", label: "收纳鼠标指向软件" },
+  { key: "capture_screen", label: "快捷截图贴图" },
+];
+
+function formatShortcutFromKeyEvent(e: KeyboardEvent): string | null {
+  const mods: string[] = [];
+  if (e.ctrlKey) mods.push("Ctrl");
+  if (e.altKey) mods.push("Alt");
+  if (e.shiftKey) mods.push("Shift");
+  if (mods.length === 0) return null;
+
+  const code = e.code;
+  if (
+    code === "ControlLeft" ||
+    code === "ControlRight" ||
+    code === "AltLeft" ||
+    code === "AltRight" ||
+    code === "ShiftLeft" ||
+    code === "ShiftRight" ||
+    code === "MetaLeft" ||
+    code === "MetaRight"
+  ) {
+    return null;
+  }
+
+  let mainKey: string | null = null;
+  if (/^Key[A-Z]$/.test(code)) {
+    mainKey = code.slice(3);
+  } else if (/^Digit[0-9]$/.test(code)) {
+    mainKey = code.slice(5);
+  } else if (/^F([1-9]|1[0-2])$/.test(code)) {
+    mainKey = code;
+  } else if (code === "Space") {
+    mainKey = "Space";
+  } else if (code === "Tab") {
+    mainKey = "Tab";
+  } else if (code === "Backquote") {
+    mainKey = "`";
+  } else if (code === "Minus") {
+    mainKey = "-";
+  } else if (code === "Equal") {
+    mainKey = "=";
+  } else if (code === "BracketLeft") {
+    mainKey = "[";
+  } else if (code === "BracketRight") {
+    mainKey = "]";
+  } else if (code === "Semicolon") {
+    mainKey = ";";
+  } else if (code === "Quote") {
+    mainKey = "'";
+  } else if (code === "Comma") {
+    mainKey = ",";
+  } else if (code === "Period") {
+    mainKey = ".";
+  } else if (code === "Slash") {
+    mainKey = "/";
+  }
+
+  if (!mainKey) return null;
+  return [...mods, mainKey].join("+");
+}
 
 export function DrawerApp() {
   const {
@@ -67,14 +187,46 @@ export function DrawerApp() {
   } = useDrawerStore();
 
   const [isDragOver, setIsDragOver] = useState(false);
+  const [isPeeking, setIsPeeking] = useState(false);
+  const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
+  const [dateMenuOpen, setDateMenuOpen] = useState(false);
+  const [todayKey, setTodayKey] = useState<string>(() => getTodayDateKey());
+  const [dateFilter, setDateFilter] = useState<DateFilterMode>("today");
   const [nearReleaseEdge, setNearReleaseEdge] = useState(false);
   const [isPullingKnob, setIsPullingKnob] = useState(false);
   const [isFloorSwiping, setIsFloorSwiping] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dataRoot, setDataRoot] = useState("");
+  const [migratingData, setMigratingData] = useState(false);
+  const [storageFeedback, setStorageFeedback] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
+  const [shortcuts, setShortcuts] = useState<ShortcutConfig>(DEFAULT_SHORTCUTS);
+  const [ecoSettings, setEcoSettings] = useState<EcoSettings>({
+    enabled: true,
+    exempt_exes: [],
+  });
+  const [autoStartEnabled, setAutoStartEnabled] = useState(false);
+  const [autoStartBusy, setAutoStartBusy] = useState(false);
+  const [autoOpenOnStash, setAutoOpenOnStash] = useState(false);
+  const [recordingKey, setRecordingKey] = useState<ShortcutActionKey | null>(
+    null,
+  );
+  const [shortcutFeedback, setShortcutFeedback] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftContent, setDraftContent] = useState("");
+  const [copyToast, setCopyToast] = useState<string | null>(null);
   const pileRef = useRef<HTMLDivElement | null>(null);
+  const selectedCardIdRef = useRef<string | null>(null);
+  const hoveredCardIdRef = useRef<string | null>(null);
+  const cardsRef = useRef<DrawerCard[]>(cards);
+  cardsRef.current = cards;
+  const copyToastTimerRef = useRef<number | null>(null);
   const resizeRafRef = useRef<number | null>(null);
   const floorSwipeRef = useRef<{
     startX: number;
@@ -85,7 +237,20 @@ export function DrawerApp() {
 
   useEffect(() => {
     void hydrateFromBackend();
-    void ipcGetRuntimeInfo().then((info) => setSide(info.side));
+    void ipcGetRuntimeInfo().then((info) => {
+      setSide(info.side);
+      setDataRoot(info.data_root);
+    });
+    void ipcGetShortcuts().then((cfg) => setShortcuts(cfg));
+    void ipcGetEcoSettings().then((eco) => setEcoSettings(eco));
+    void ipcGetAutoStart().then((enabled) => setAutoStartEnabled(enabled));
+    void ipcGetAutoOpenOnStash().then((enabled) => setAutoOpenOnStash(enabled));
+
+    // Auto-rollover at local midnight so yesterday's notes/screenshots naturally archive
+    const midnightTimer = window.setInterval(() => {
+      const nextToday = getTodayDateKey();
+      setTodayKey((prev) => (prev === nextToday ? prev : nextToday));
+    }, 60_000);
 
     let unlisteners: Array<() => void> = [];
     void Promise.all([
@@ -98,33 +263,374 @@ export function DrawerApp() {
       onTauriEvent<boolean>("sidetray://silent-changed", (silent) => {
         setSilent(silent);
       }),
+      onTauriEvent<ShortcutConfig>("sidetray://shortcuts-changed", (cfg) => {
+        setShortcuts(cfg);
+      }),
+      onTauriEvent<string>("sidetray://data-root-changed", (nextRoot) => {
+        setDataRoot(nextRoot);
+      }),
       onTauriEvent<void>("sidetray://windows-restored-all", () => {
         void hydrateFromBackend();
       }),
       onTauriEvent<void>("sidetray://cards-changed", () => {
         void hydrateFromBackend();
       }),
+      onTauriEvent<boolean>("sidetray://drawer-peek", (peeking) => {
+        setIsPeeking(peeking);
+      }),
     ]).then((fns) => {
       unlisteners = fns;
     });
 
+    // Native Tauri file drag-and-drop (gets real absolute paths when OS allows drop)
+    let unlistenDrop: (() => void) | null = null;
+    if (isTauriRuntime()) {
+      void getCurrentWebview()
+        .onDragDropEvent((event) => {
+          if (event.payload.type === "enter" || event.payload.type === "over") {
+            setIsDragOver(true);
+          } else if (event.payload.type === "leave") {
+            setIsDragOver(false);
+          } else if (event.payload.type === "drop") {
+            setIsDragOver(false);
+            if (event.payload.paths.length > 0) {
+              void ipcAddFileLinks(event.payload.paths).then(() =>
+                hydrateFromBackend(),
+              );
+            }
+          }
+        })
+        .then((fn) => {
+          unlistenDrop = fn;
+        });
+    }
+
+    // Ctrl+V paste copied files from Windows Explorer directly into drawer;
+    // Ctrl+C copy selected / hovered / topmost screenshot card image directly to clipboard
+    const handleClipboardKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      const tag = (document.activeElement?.tagName ?? "").toLowerCase();
+      if (tag === "input" || tag === "textarea") return;
+
+      if (key === "v") {
+        void ipcPasteClipboardFiles().then((added) => {
+          if (added.length > 0) {
+            void hydrateFromBackend();
+          }
+        });
+      } else if (key === "c") {
+        const selectedText = window.getSelection()?.toString() ?? "";
+        if (selectedText.length > 0) return;
+
+        const drawerList = cardsRef.current.filter(
+          (c) =>
+            c.location === "drawer" &&
+            (c.payload.type === "pin_image" || c.payload.type === "window"),
+        );
+        if (drawerList.length === 0) return;
+
+        const preferredId =
+          selectedCardIdRef.current ?? hoveredCardIdRef.current;
+        let target = preferredId
+          ? drawerList.find((c) => c.id === preferredId)
+          : undefined;
+        if (!target) {
+          target = [...drawerList].sort((a, b) => b.z_index - a.z_index)[0];
+        }
+        if (target) {
+          e.preventDefault();
+          void ipcCopyCardImageToClipboard(target.id).then(() => {
+            setCopyToast("已复制图片到剪贴板");
+            if (copyToastTimerRef.current !== null) {
+              window.clearTimeout(copyToastTimerRef.current);
+            }
+            copyToastTimerRef.current = window.setTimeout(() => {
+              copyToastTimerRef.current = null;
+              setCopyToast(null);
+            }, 1500);
+          });
+        }
+      }
+    };
+    window.addEventListener("keydown", handleClipboardKey);
+
     return () => {
+      window.clearInterval(midnightTimer);
       unlisteners.forEach((fn) => fn());
+      unlistenDrop?.();
+      window.removeEventListener("keydown", handleClipboardKey);
+      if (copyToastTimerRef.current !== null) {
+        window.clearTimeout(copyToastTimerRef.current);
+      }
     };
   }, [hydrateFromBackend, receiveStashedCard, setSide, setSilent]);
 
-  const visibleCards = cards.filter(
-    (c) =>
-      c.location === "drawer" &&
-      (activeFilter === "all" || c.kind === activeFilter),
+  // Record custom global shortcut when user clicks a shortcut button in Settings
+  useEffect(() => {
+    if (!recordingKey) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.key === "Escape") {
+        setRecordingKey(null);
+        void ipcSetShortcutsPaused(false);
+        return;
+      }
+
+      const combo = formatShortcutFromKeyEvent(e);
+      if (!combo) return;
+
+      const nextCfg: ShortcutConfig = { ...shortcuts, [recordingKey]: combo };
+      setRecordingKey(null);
+      void ipcUpdateShortcuts(nextCfg)
+        .then((saved) => {
+          setShortcuts(saved);
+          setShortcutFeedback({ type: "ok", text: `已保存快捷键 ${combo}` });
+        })
+        .catch((err) => {
+          setShortcutFeedback({ type: "err", text: String(err) });
+          void ipcSetShortcutsPaused(false);
+        });
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [recordingKey, shortcuts]);
+
+  const handleSettingsOpenChange = (open: boolean) => {
+    setSettingsOpen(open);
+    if (!open) {
+      if (recordingKey) {
+        setRecordingKey(null);
+        void ipcSetShortcutsPaused(false);
+      }
+      setShortcutFeedback(null);
+      setStorageFeedback(null);
+    } else {
+      void ipcGetShortcuts().then((cfg) => setShortcuts(cfg));
+      void ipcGetEcoSettings().then((eco) => setEcoSettings(eco));
+      void ipcGetRuntimeInfo().then((info) => setDataRoot(info.data_root));
+    }
+  };
+
+  const handleChangeDataDir = async () => {
+    if (migratingData) return;
+    setStorageFeedback(null);
+    setMigratingData(true);
+    try {
+      const next = await ipcPickAndMigrateDataDir();
+      if (next) {
+        setDataRoot(next);
+        setStorageFeedback({
+          type: "ok",
+          text: "配置与数据已完整迁移至新目录并生效",
+        });
+      }
+    } catch (err) {
+      setStorageFeedback({ type: "err", text: String(err) });
+    } finally {
+      setMigratingData(false);
+    }
+  };
+
+  const handleResetDataDir = async () => {
+    if (migratingData) return;
+    setStorageFeedback(null);
+    setMigratingData(true);
+    try {
+      const next = await ipcResetDataDir();
+      setDataRoot(next);
+      setStorageFeedback({
+        type: "ok",
+        text: "已恢复默认存储目录并同步数据",
+      });
+    } catch (err) {
+      setStorageFeedback({ type: "err", text: String(err) });
+    } finally {
+      setMigratingData(false);
+    }
+  };
+
+  const handleStartRecordShortcut = (key: ShortcutActionKey) => {
+    setShortcutFeedback(null);
+    if (recordingKey === key) {
+      setRecordingKey(null);
+      void ipcSetShortcutsPaused(false);
+      return;
+    }
+    setRecordingKey(key);
+    void ipcSetShortcutsPaused(true);
+  };
+
+  const handleResetShortcuts = () => {
+    setRecordingKey(null);
+    void ipcResetShortcuts()
+      .then((saved) => {
+        setShortcuts(saved);
+        setShortcutFeedback({ type: "ok", text: "已恢复默认快捷键" });
+      })
+      .catch((err) => {
+        setShortcutFeedback({ type: "err", text: String(err) });
+      });
+  };
+
+  const showCopyToast = useCallback((msg: string) => {
+    setCopyToast(msg);
+    if (copyToastTimerRef.current !== null) {
+      window.clearTimeout(copyToastTimerRef.current);
+    }
+    copyToastTimerRef.current = window.setTimeout(() => {
+      copyToastTimerRef.current = null;
+      setCopyToast(null);
+    }, 2000);
+  }, []);
+
+  const handleToggleBgEco = async () => {
+    const next = !ecoSettings.enabled;
+    try {
+      const updated = await ipcSetBgEcoEnabled(next);
+      setEcoSettings(updated);
+      showCopyToast(
+        updated.enabled
+          ? "已常开收纳后后台温和节能"
+          : "已常闭后台节能，并恢复已收纳软件调度",
+      );
+    } catch (err) {
+      showCopyToast(`切换失败：${String(err)}`);
+    }
+  };
+
+  const handleToggleAutoStart = async () => {
+    if (autoStartBusy) return;
+    setAutoStartBusy(true);
+    try {
+      const updated = await ipcSetAutoStart(!autoStartEnabled);
+      setAutoStartEnabled(updated);
+      showCopyToast(updated ? "已开启开机自动启动" : "已关闭开机自动启动");
+    } catch (err) {
+      showCopyToast(String(err));
+    } finally {
+      setAutoStartBusy(false);
+    }
+  };
+
+  const handleToggleAutoOpenOnStash = async () => {
+    try {
+      const updated = await ipcSetAutoOpenOnStash(!autoOpenOnStash);
+      setAutoOpenOnStash(updated);
+      showCopyToast(
+        updated ? "收纳窗口后将自动打开抽屉" : "收纳窗口后保持静默不自动弹抽屉",
+      );
+    } catch (err) {
+      showCopyToast(String(err));
+    }
+  };
+
+  const handleToggleExeEcoExempt = useCallback(
+    async (exePath: string, exempt: boolean) => {
+      try {
+        const updated = await ipcToggleExeEcoExempt(exePath, exempt);
+        setEcoSettings(updated);
+        showCopyToast(
+          exempt
+            ? "已将该软件设为保持后台全速（免节能）"
+            : "已恢复允许该软件后台温和节能",
+        );
+      } catch (err) {
+        showCopyToast(`设置失败：${String(err)}`);
+      }
+    },
+    [showCopyToast],
   );
+
+  const handleTrimWorkingSet = useCallback(
+    async (card: DrawerCard) => {
+      if (card.payload.type !== "window") return;
+      try {
+        await ipcTrimWindowWorkingSet(card.payload.identity);
+        showCopyToast(`已尝试释放「${card.title}」闲置工作集内存`);
+      } catch (err) {
+        showCopyToast(String(err));
+      }
+    },
+    [showCopyToast],
+  );
+
+  const drawerCards = cards.filter((c) => c.location === "drawer");
+
+  const matchesDateFilter = (c: DrawerCard): boolean => {
+    const isDatedCard =
+      c.payload.type === "pin_note" || c.payload.type === "pin_image";
+    if (dateFilter === "today") {
+      // Default daily view: notes & screenshots only show today's; live windows & file shortcuts stay visible
+      if (!isDatedCard) return true;
+      return toLocalDateKey(c.created_at) === todayKey;
+    }
+    // Historical date view: inspect notes & screenshots created on that specific day
+    if (!isDatedCard) return false;
+    return toLocalDateKey(c.created_at) === dateFilter;
+  };
+
+  const dateScopedCards = drawerCards.filter(matchesDateFilter);
+
+  const matchesFilter = (c: DrawerCard, f: DrawerFilter): boolean => {
+    if (f === "all") return true;
+    if (f === "window") return c.kind === "window";
+    if (f === "note") return c.payload.type === "pin_note";
+    if (f === "image") return c.payload.type === "pin_image";
+    if (f === "drop") {
+      return c.payload.type === "drop_file" || c.payload.type === "drop_text";
+    }
+    return true;
+  };
+
+  const visibleCards = dateScopedCards.filter((c) =>
+    matchesFilter(c, activeFilter),
+  );
+
+  const filterCounts: Record<DrawerFilter, number> = {
+    all: dateScopedCards.length,
+    window: dateScopedCards.filter((c) => matchesFilter(c, "window")).length,
+    note: dateScopedCards.filter((c) => matchesFilter(c, "note")).length,
+    image: dateScopedCards.filter((c) => matchesFilter(c, "image")).length,
+    drop: dateScopedCards.filter((c) => matchesFilter(c, "drop")).length,
+  };
 
   const stashedWindowCount = cards.filter((c) => c.kind === "window").length;
 
-  const handleCycleFilter = () => {
-    const idx = FILTER_CYCLE.indexOf(activeFilter);
-    const next = FILTER_CYCLE[(idx + 1) % FILTER_CYCLE.length];
+  const handleToggleCategoryMenu = () => {
+    setDateMenuOpen(false);
+    setCategoryMenuOpen((open) => !open);
+  };
+
+  const handleToggleDateMenu = () => {
+    setCategoryMenuOpen(false);
+    setDateMenuOpen((open) => !open);
+  };
+
+  const handleSelectDateFilter = (next: DateFilterMode) => {
+    setDateFilter(next);
+    if (next !== "today" && (activeFilter === "window" || activeFilter === "drop")) {
+      setActiveFilter("all");
+    }
+  };
+
+  const handleSelectFilter = (next: DrawerFilter) => {
     setActiveFilter(next);
+    setCategoryMenuOpen(false);
+  };
+
+  const handleImportFileLinks = async () => {
+    setNoteOpen(false);
+    const added = await ipcPickAndAddFileLinks();
+    if (added.length > 0) {
+      void hydrateFromBackend();
+    }
   };
 
   const handleSwitchSide = async (next: EdgeSide) => {
@@ -143,23 +649,83 @@ export function DrawerApp() {
       draftTitle.trim() || draftContent.trim().slice(0, 14),
       draftContent.trim(),
     );
+    if (dateFilter !== "today") {
+      setDateFilter("today");
+    }
     setDraftTitle("");
     setDraftContent("");
     setNoteOpen(false);
   };
 
-  const handleReleaseToDesktop = (card: DrawerCard) => {
-    if (card.kind === "window") {
-      void restoreWindow(card.id);
-    } else {
-      togglePinToDesktop(card.id);
-    }
-  };
+  const handleReleaseToDesktop = useCallback(
+    (card: DrawerCard) => {
+      if (card.kind === "window") {
+        void restoreWindow(card.id);
+      } else {
+        togglePinToDesktop(card.id);
+      }
+    },
+    [restoreWindow, togglePinToDesktop],
+  );
 
-  const handleExportNote = (card: DrawerCard, format: "md" | "txt") => {
-    if (card.payload.type !== "pin_note") return;
-    void ipcExportNoteFile(card.title, card.payload.content, format);
-  };
+  const handleExportNote = useCallback(
+    (card: DrawerCard, format: "md" | "txt") => {
+      if (card.payload.type !== "pin_note") return;
+      void ipcExportNoteFile(card.title, card.payload.content, format);
+    },
+    [],
+  );
+
+  const handleCopyCardImage = useCallback((cardId: string) => {
+    void ipcCopyCardImageToClipboard(cardId).then(() => {
+      setCopyToast("已复制图片到剪贴板");
+      if (copyToastTimerRef.current !== null) {
+        window.clearTimeout(copyToastTimerRef.current);
+      }
+      copyToastTimerRef.current = window.setTimeout(() => {
+        copyToastTimerRef.current = null;
+        setCopyToast(null);
+      }, 1500);
+    });
+  }, []);
+
+  const handleCardDragStateChange = useCallback(
+    (dragging: boolean, edge: boolean) => {
+      setNearReleaseEdge(edge);
+      void ipcSetCardDragging(dragging);
+    },
+    [],
+  );
+
+  const handleSelectCard = useCallback((id: string) => {
+    selectedCardIdRef.current = id;
+  }, []);
+
+  const handleHoverCard = useCallback((id: string | null) => {
+    hoveredCardIdRef.current = id;
+  }, []);
+
+  const handleOpenFile = useCallback((path: string) => {
+    void ipcOpenFileLink(path);
+  }, []);
+
+  const handleRevealFile = useCallback((path: string) => {
+    void ipcRevealFileLink(path);
+  }, []);
+
+  const handleToggleEcoExemptCb = useCallback(
+    (exePath: string, exempt: boolean) => {
+      void handleToggleExeEcoExempt(exePath, exempt);
+    },
+    [handleToggleExeEcoExempt],
+  );
+
+  const handleTrimWorkingSetCb = useCallback(
+    (target: DrawerCard) => {
+      void handleTrimWorkingSet(target);
+    },
+    [handleTrimWorkingSet],
+  );
 
   const handleKnobPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -325,7 +891,11 @@ export function DrawerApp() {
             {/* Birch Plywood Interior Floor */}
             <main
               ref={pileRef}
-              onPointerDown={handleFloorPointerDown}
+              onPointerDown={(e) => {
+                if (categoryMenuOpen) setCategoryMenuOpen(false);
+                if (dateMenuOpen) setDateMenuOpen(false);
+                handleFloorPointerDown(e);
+              }}
               onPointerMove={handleFloorPointerMove}
               onPointerUp={handleFloorPointerUp}
               onPointerCancel={handleFloorPointerUp}
@@ -333,14 +903,42 @@ export function DrawerApp() {
                 isFloorSwiping ? "cursor-grabbing" : ""
               }`}
             >
-              {nearReleaseEdge && (
+              {(nearReleaseEdge || isPeeking) && (
                 <div
-                  className={`pointer-events-none absolute inset-y-0 z-[9990] w-6 ${
+                  className={`pointer-events-none absolute inset-y-0 z-[9990] w-8 ${
                     isRight
-                      ? "left-0 bg-gradient-to-r from-amber-700/30 to-transparent"
-                      : "right-0 bg-gradient-to-l from-amber-700/30 to-transparent"
+                      ? "left-0 bg-gradient-to-r from-amber-700/35 to-transparent"
+                      : "right-0 bg-gradient-to-l from-amber-700/35 to-transparent"
                   }`}
                 />
+              )}
+
+              {copyToast && (
+                <div className="pointer-events-none absolute top-3 left-1/2 z-[9999] -translate-x-1/2 rounded-full bg-stone-900/86 px-3 py-1 text-[11px] font-medium text-amber-50 shadow-lg backdrop-blur-xs">
+                  {copyToast}
+                </div>
+              )}
+
+              {dateFilter !== "today" && !copyToast && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="absolute top-3 left-1/2 z-[9994] flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#cbb799] bg-[#fdfaf4]/92 px-3 py-1 text-[11px] text-stone-700 shadow-md backdrop-blur-xs"
+                >
+                  <CalendarDays className="h-3 w-3 text-emerald-700" />
+                  <span className="font-medium text-stone-800">
+                    {formatDateWithWeekday(dateFilter)}
+                  </span>
+                  <span className="font-mono text-[10px] text-stone-500">
+                    {visibleCards.length}项
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDateFilter("today")}
+                    className="rounded-full bg-stone-800 px-2 py-0.5 text-[10px] font-medium text-amber-50 transition-colors hover:bg-stone-700"
+                  >
+                    回今天
+                  </button>
+                </div>
               )}
 
               {visibleCards.map((card) => (
@@ -353,13 +951,23 @@ export function DrawerApp() {
                   onMove={moveCardInPile}
                   onTransform={transformCardInPile}
                   onResizeNote={resizeNoteInPile}
-                  onDragStateChange={(dragging, edge) => {
-                    setNearReleaseEdge(edge);
-                    void ipcSetCardDragging(dragging);
-                  }}
+                  onDragStateChange={handleCardDragStateChange}
                   onReleaseToDesktop={handleReleaseToDesktop}
                   onUpdateNote={updateNoteCard}
                   onExportNote={handleExportNote}
+                  onCopyImage={handleCopyCardImage}
+                  onSelectCard={handleSelectCard}
+                  onHoverCard={handleHoverCard}
+                  onOpenFile={handleOpenFile}
+                  onRevealFile={handleRevealFile}
+                  isExeEcoExempt={
+                    card.payload.type === "window" &&
+                    ecoSettings.exempt_exes.includes(
+                      card.payload.identity.exe_path.trim().toLowerCase(),
+                    )
+                  }
+                  onToggleEcoExempt={handleToggleEcoExemptCb}
+                  onTrimWorkingSet={handleTrimWorkingSetCb}
                   onToggleStar={toggleStar}
                   onRemove={removeCard}
                 />
@@ -375,17 +983,82 @@ export function DrawerApp() {
                   <RotateCcw className="h-3.5 w-3.5" />
                 </ElasticOrb>
 
-                <ElasticOrb
-                  label={`双击：切换分类（${FILTER_LABEL[activeFilter]}）`}
-                  badge={activeFilter === "all" ? undefined : FILTER_LABEL[activeFilter]}
-                  active={activeFilter !== "all"}
-                  onDoubleActivate={handleCycleFilter}
-                >
-                  <Layers className="h-3.5 w-3.5" />
-                </ElasticOrb>
+                <div className="relative">
+                  {categoryMenuOpen && (
+                    <div
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="absolute bottom-12 left-1/2 z-[9998] flex w-[124px] -translate-x-1/2 flex-col gap-0.5 rounded-xl border border-[#cbb799] bg-[#fdfaf4]/96 p-1.5 shadow-[0_12px_28px_rgba(48,32,14,0.28)] backdrop-blur-sm"
+                    >
+                      {FILTER_OPTIONS.map((opt) => {
+                        const OptIcon = opt.icon;
+                        const selected = activeFilter === opt.key;
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => handleSelectFilter(opt.key)}
+                            className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
+                              selected
+                                ? "bg-stone-800 font-medium text-amber-50"
+                                : "text-stone-700 hover:bg-[#efe5d5]"
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <OptIcon className="h-3.5 w-3.5" />
+                              {opt.label}
+                            </span>
+                            <span
+                              className={`font-mono text-[10px] ${
+                                selected ? "text-amber-200" : "text-stone-400"
+                              }`}
+                            >
+                              {filterCounts[opt.key]}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <ElasticOrb
+                    label={`双击：展开分类（当前：${FILTER_LABEL[activeFilter]}）`}
+                    badge={activeFilter === "all" ? undefined : FILTER_LABEL[activeFilter]}
+                    active={activeFilter !== "all" || categoryMenuOpen}
+                    onDoubleActivate={handleToggleCategoryMenu}
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                  </ElasticOrb>
+                </div>
+
+                <div className="relative">
+                  {dateMenuOpen && (
+                    <DateHeatmapPopover
+                      cards={cards}
+                      todayKey={todayKey}
+                      dateFilter={dateFilter}
+                      onSelectDateFilter={handleSelectDateFilter}
+                      onClose={() => setDateMenuOpen(false)}
+                    />
+                  )}
+
+                  <ElasticOrb
+                    label={`双击：按时间热力图查看（当前：${
+                      dateFilter === "today" ? "今天" : dateFilter
+                    }）`}
+                    badge={
+                      dateFilter === "today"
+                        ? undefined
+                        : formatCompactDate(dateFilter)
+                    }
+                    active={dateFilter !== "today" || dateMenuOpen}
+                    onDoubleActivate={handleToggleDateMenu}
+                  >
+                    <CalendarDays className="h-3.5 w-3.5" />
+                  </ElasticOrb>
+                </div>
 
                 <ElasticOrb
-                  label="双击：新建便签"
+                  label="双击：新建便签 / 导入文件"
                   onDoubleActivate={() => setNoteOpen(true)}
                 >
                   <Plus className="h-4 w-4" />
@@ -424,12 +1097,20 @@ export function DrawerApp() {
           <Dialog.Content className="fixed top-1/2 left-1/2 z-[10001] w-[310px] -translate-x-1/2 -translate-y-1/2 rounded-md border border-[#c9b293] bg-[#fdfaf4] p-4 shadow-2xl outline-none">
             <div className="mb-3 flex items-center justify-between">
               <Dialog.Title className="text-sm font-semibold text-stone-800">
-                新建便签
+                新建便签 / 导入文件
               </Dialog.Title>
               <Dialog.Close className="rounded p-1 text-stone-400 hover:bg-stone-200/60 hover:text-stone-700">
                 <X className="h-4 w-4" />
               </Dialog.Close>
             </div>
+            <button
+              type="button"
+              onClick={() => void handleImportFileLinks()}
+              className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#c7b08e] bg-[#f7f0e4] px-3 py-2 text-xs font-medium text-stone-800 transition-colors hover:border-amber-700 hover:bg-[#f0e5d2]"
+            >
+              <FilePlus2 className="h-3.5 w-3.5 text-amber-800" />
+              选择文件 / 快捷方式放入抽屉（或直接 Ctrl+V 粘贴）
+            </button>
             <input
               type="text"
               value={draftTitle}
@@ -473,10 +1154,10 @@ export function DrawerApp() {
       </Dialog.Root>
 
       {/* Minimal Settings Modal */}
-      <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
+      <Dialog.Root open={settingsOpen} onOpenChange={handleSettingsOpenChange}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-[10000] bg-stone-950/25" />
-          <Dialog.Content className="fixed top-1/2 left-1/2 z-[10001] w-[290px] -translate-x-1/2 -translate-y-1/2 rounded-md border border-[#c9b293] bg-[#fdfaf4] p-4 shadow-2xl outline-none">
+          <Dialog.Content className="fixed top-1/2 left-1/2 z-[10001] w-[340px] -translate-x-1/2 -translate-y-1/2 rounded-md border border-[#c9b293] bg-[#fdfaf4] p-4 shadow-2xl outline-none">
             <div className="mb-3 flex items-center justify-between">
               <Dialog.Title className="text-sm font-semibold text-stone-800">
                 抽屉设置
@@ -540,6 +1221,189 @@ export function DrawerApp() {
                     </>
                   )}
                 </button>
+              </div>
+
+              <div className="rounded border border-[#e5d8c5] bg-[#faf5ec] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-stone-800">
+                    <Power className="h-3.5 w-3.5 text-stone-700" />
+                    开机自动启动
+                  </span>
+                  <button
+                    type="button"
+                    disabled={autoStartBusy}
+                    onClick={() => void handleToggleAutoStart()}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                      autoStartEnabled
+                        ? "bg-stone-800 text-amber-100 hover:bg-stone-700"
+                        : "bg-stone-200/80 text-stone-600 hover:bg-stone-300/80"
+                    }`}
+                  >
+                    {autoStartBusy
+                      ? "处理中..."
+                      : autoStartEnabled
+                        ? "已开启"
+                        : "已关闭"}
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[10.5px] leading-relaxed text-stone-500">
+                  默认关闭。开启后通过系统任务计划在登录时静默自启（无 UAC 弹窗）。
+                </p>
+              </div>
+
+              <div className="rounded border border-[#e5d8c5] bg-[#faf5ec] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-stone-800">
+                    <AppWindow className="h-3.5 w-3.5 text-stone-700" />
+                    收纳窗口后自动打开抽屉
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleAutoOpenOnStash()}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      autoOpenOnStash
+                        ? "bg-stone-800 text-amber-100 hover:bg-stone-700"
+                        : "bg-stone-200/80 text-stone-600 hover:bg-stone-300/80"
+                    }`}
+                  >
+                    {autoOpenOnStash ? "已开启" : "已关闭"}
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[10.5px] leading-relaxed text-stone-500">
+                  默认关闭。关闭时连续收纳软件不会反复弹出抽屉打断操作；开启后每次收纳都会自动滑出抽屉展示。
+                </p>
+              </div>
+
+              <div className="rounded border border-[#e5d8c5] bg-[#faf5ec] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-stone-800">
+                    <Leaf className="h-3.5 w-3.5 text-emerald-700" />
+                    收纳后后台温和节能
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleBgEco()}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      ecoSettings.enabled
+                        ? "bg-emerald-700 text-white hover:bg-emerald-800"
+                        : "bg-stone-200/80 text-stone-600 hover:bg-stone-300/80"
+                    }`}
+                  >
+                    {ecoSettings.enabled ? "常开" : "常闭"}
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[10.5px] leading-relaxed text-stone-500">
+                  仅对已收纳且无其他可见窗口的软件 GUI 应用 EcoQoS 与低内存优先级，自动保护 Docker/WSL 后端；重放或退出时自动还原。右键软件卡片可单独设为全速或手动释放内存。
+                </p>
+              </div>
+
+              {/* Global Shortcut Customization */}
+              <div className="border-t border-[#e5d8c5] pt-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-stone-800">
+                    <Keyboard className="h-3.5 w-3.5 text-stone-600" />
+                    全局快捷键
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetShortcuts}
+                    className="rounded px-1.5 py-0.5 text-[11px] text-stone-500 transition-colors hover:bg-stone-200/70 hover:text-stone-800"
+                  >
+                    恢复默认
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {SHORTCUT_ITEMS.map((item) => {
+                    const isRec = recordingKey === item.key;
+                    return (
+                      <div
+                        key={item.key}
+                        className="flex items-center justify-between gap-2"
+                      >
+                        <span className="text-stone-600">{item.label}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleStartRecordShortcut(item.key)}
+                          className={`min-w-[122px] rounded border px-2.5 py-1 text-center font-mono text-[11px] transition-colors ${
+                            isRec
+                              ? "border-amber-600 bg-amber-50 text-amber-900 ring-1 ring-amber-500/50"
+                              : "border-stone-300 bg-white text-stone-800 hover:border-stone-500"
+                          }`}
+                        >
+                          {isRec ? "请按下组合键..." : shortcuts[item.key]}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <p className="mt-2 text-[10.5px] text-stone-400">
+                  点击右侧按键后按下「Ctrl / Alt / Shift + 字母或功能键」即可修改，Esc 取消。
+                </p>
+
+                {shortcutFeedback && (
+                  <p
+                    className={`mt-1.5 rounded px-2 py-1 text-[11px] ${
+                      shortcutFeedback.type === "ok"
+                        ? "bg-emerald-50 text-emerald-800"
+                        : "bg-rose-50 text-rose-700"
+                    }`}
+                  >
+                    {shortcutFeedback.text}
+                  </p>
+                )}
+              </div>
+
+              {/* Data Storage Directory Migration */}
+              <div className="border-t border-[#e5d8c5] pt-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-stone-800">
+                    <FolderOpen className="h-3.5 w-3.5 text-stone-600" />
+                    数据存储位置
+                  </span>
+                  <button
+                    type="button"
+                    disabled={migratingData}
+                    onClick={() => void handleResetDataDir()}
+                    className="rounded px-1.5 py-0.5 text-[11px] text-stone-500 transition-colors hover:bg-stone-200/70 hover:text-stone-800 disabled:opacity-50"
+                  >
+                    恢复默认
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <div
+                    title={dataRoot}
+                    className="min-w-0 flex-1 truncate rounded border border-stone-300 bg-white px-2 py-1 font-mono text-[10.5px] text-stone-600"
+                  >
+                    {dataRoot || "C:\\Users\\...\\.tuckDesk"}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={migratingData}
+                    onClick={() => void handleChangeDataDir()}
+                    className="shrink-0 rounded bg-stone-800 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-stone-700 disabled:opacity-50"
+                  >
+                    {migratingData ? "迁移中..." : "更改位置"}
+                  </button>
+                </div>
+
+                <p className="mt-1.5 text-[10.5px] text-stone-400">
+                  更改后会自动将当前目录内的全部配置与缓存文件写入新位置。
+                </p>
+
+                {storageFeedback && (
+                  <p
+                    className={`mt-1.5 rounded px-2 py-1 text-[11px] ${
+                      storageFeedback.type === "ok"
+                        ? "bg-emerald-50 text-emerald-800"
+                        : "bg-rose-50 text-rose-700"
+                    }`}
+                  >
+                    {storageFeedback.text}
+                  </p>
+                )}
               </div>
             </div>
           </Dialog.Content>

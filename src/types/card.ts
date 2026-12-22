@@ -1,4 +1,5 @@
 export type CardKind = "pin" | "drop" | "window" | "action";
+export type DrawerFilter = "all" | "window" | "note" | "image" | "drop";
 export type CardLocation = "drawer" | "desktop" | "workspace";
 export type EdgeSide = "left" | "right";
 
@@ -64,6 +65,7 @@ export type CardPayload =
       file_path: string;
       display_name: string;
       is_dir: boolean;
+      icon_data_url?: string | null;
     }
   | {
       type: "drop_text";
@@ -76,6 +78,8 @@ export type CardPayload =
       title: string;
       thumbnail_hash: string | null;
       preview_data_url?: string | null;
+      icon_data_url?: string | null;
+      eco_throttled?: boolean;
     }
   | {
       type: "action";
