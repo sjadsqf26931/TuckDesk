@@ -8,9 +8,15 @@
 **Перетащите к краю экрана, чтобы убрать; вытащите обратно — и всё вернётся на своё место.**
 
 <p>
-  <a href="./README.md">English</a> ·
   <a href="./README.zh-CN.md">简体中文</a> ·
-  <strong>Русский</strong>
+  <a href="./README.md">English</a> ·
+  <a href="./README.zh-TW.md">繁體中文</a> ·
+  <strong>Русский</strong> ·
+  <a href="./README.es.md">Español</a> ·
+  <a href="./README.de.md">Deutsch</a> ·
+  <a href="./README.fr.md">Français</a> ·
+  <a href="./README.pt.md">Português</a> ·
+  <a href="./README.ja.md">日本語</a>
 </p>
 
 <p>
