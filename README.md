@@ -37,10 +37,10 @@
 <img src="./docs/桌面图标收纳demo.gif" width="720" alt="桌面图标收纳" />
 <br/><sub>桌面图标收纳</sub>
 <br/><br/>
-<img src="./docs/%E6%A1%8C%E9%9D%A2%E7%AA%97%E5%8F%A3%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="桌面窗口收纳" />
+<img src="./docs/桌面窗口收纳demo.gif" width="720" alt="桌面窗口收纳" />
 <br/><sub>桌面窗口收纳</sub>
 <br/><br/>
-<img src="./docs/%E7%BD%91%E9%A1%B5%E5%9B%BE%E7%89%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="网页图片收纳" />
+<img src="./docs/网页图片收纳demo.gif" width="720" alt="网页图片收纳" />
 <br/><sub>网页图片收纳</sub>
 </p>
 
