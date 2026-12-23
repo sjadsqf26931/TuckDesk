@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   AppWindow,
@@ -6,22 +6,25 @@ import {
   ArrowRightToLine,
   Check,
   FilePlus2,
+  Globe,
   StickyNote,
 } from "lucide-react";
 import { ipcAddFileLinks, isTauriRuntime, onTauriEvent } from "@/lib/ipc";
+import { ingestAdaptedItem, sniffDataTransfer } from "@/lib/itemAdapter";
 import type { EdgeSide } from "@/types/card";
 
 interface BeaconStatePayload {
   visible: boolean;
   side: EdgeSide;
   hovered: boolean;
-  target_kind: "window" | "sticker" | "file";
+  target_kind: "window" | "sticker" | "file" | "web";
 }
 
 const TARGET_LABEL: Record<BeaconStatePayload["target_kind"], string> = {
   window: "收窗口",
   sticker: "收贴纸",
   file: "收文件",
+  web: "收内容",
 };
 
 export function StashBeaconApp() {
@@ -32,22 +35,46 @@ export function StashBeaconApp() {
     target_kind: "window",
   });
   const [nativeFileHover, setNativeFileHover] = useState(false);
+  const [domDragHover, setDomDragHover] = useState(false);
   const [droppedOk, setDroppedOk] = useState(false);
+  const okTimerRef = useRef<number | null>(null);
+
+  const flashDroppedOk = () => {
+    setDroppedOk(true);
+    if (okTimerRef.current !== null) window.clearTimeout(okTimerRef.current);
+    okTimerRef.current = window.setTimeout(() => setDroppedOk(false), 600);
+  };
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
 
     let unlistenBeacon: (() => void) | null = null;
     let unlistenDragDrop: (() => void) | null = null;
-    let okTimer: number | null = null;
+    let unlistenNativeHover: (() => void) | null = null;
+    let unlistenDroppedOk: (() => void) | null = null;
 
     void onTauriEvent<BeaconStatePayload>("sidetray://beacon-state", (payload) => {
       setState(payload);
       if (!payload.visible) {
         setNativeFileHover(false);
+        setDomDragHover(false);
       }
     }).then((fn) => {
       unlistenBeacon = fn;
+    });
+
+    void onTauriEvent<boolean>("sidetray://beacon-native-hover", (hovered) => {
+      setNativeFileHover(hovered);
+    }).then((fn) => {
+      unlistenNativeHover = fn;
+    });
+
+    void onTauriEvent("sidetray://beacon-dropped-ok", () => {
+      setNativeFileHover(false);
+      setDomDragHover(false);
+      flashDroppedOk();
+    }).then((fn) => {
+      unlistenDroppedOk = fn;
     });
 
     void getCurrentWebview()
@@ -61,11 +88,7 @@ export function StashBeaconApp() {
           setNativeFileHover(false);
           const paths = event.payload.paths ?? [];
           if (paths.length > 0) {
-            void ipcAddFileLinks(paths).then(() => {
-              setDroppedOk(true);
-              if (okTimer !== null) window.clearTimeout(okTimer);
-              okTimer = window.setTimeout(() => setDroppedOk(false), 600);
-            });
+            void ipcAddFileLinks(paths).then(() => flashDroppedOk());
           }
         }
       })
@@ -76,11 +99,36 @@ export function StashBeaconApp() {
     return () => {
       unlistenBeacon?.();
       unlistenDragDrop?.();
-      if (okTimer !== null) window.clearTimeout(okTimer);
+      unlistenNativeHover?.();
+      unlistenDroppedOk?.();
+      if (okTimerRef.current !== null) window.clearTimeout(okTimerRef.current);
     };
   }, []);
 
-  const isActive = state.hovered || nativeFileHover;
+  const handleDomDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    if (!domDragHover) setDomDragHover(true);
+  };
+
+  const handleDomDragLeave = () => {
+    setDomDragHover(false);
+  };
+
+  const handleDomDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDomDragHover(false);
+    const adapted = await sniffDataTransfer(e.dataTransfer);
+    if (!adapted) return;
+    try {
+      await ingestAdaptedItem(adapted);
+      flashDroppedOk();
+    } catch {
+      // Errors are surfaced via backend toast if needed
+    }
+  };
+
+  const isActive = state.hovered || nativeFileHover || domDragHover;
   if (!state.visible && !droppedOk) {
     return null;
   }
@@ -91,10 +139,17 @@ export function StashBeaconApp() {
       ? AppWindow
       : state.target_kind === "sticker"
         ? StickyNote
-        : FilePlus2;
+        : state.target_kind === "web"
+          ? Globe
+          : FilePlus2;
 
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-transparent p-3 select-none">
+    <div
+      onDragOver={handleDomDragOver}
+      onDragLeave={handleDomDragLeave}
+      onDrop={(e) => void handleDomDrop(e)}
+      className="flex h-screen w-screen items-center justify-center bg-transparent p-3 select-none"
+    >
       <div
         className={`relative flex h-[136px] w-[82px] flex-col items-center justify-center gap-2 rounded-[26px] border transition-all duration-150 ${
           droppedOk

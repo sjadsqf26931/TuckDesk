@@ -10,21 +10,28 @@ import {
   Folder,
   FolderOpen,
   Gauge,
+  Globe,
   Leaf,
+  Link2,
   Pin,
   Plus,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Star,
   Terminal,
   Trash2,
+  X,
 } from "lucide-react";
 import { InlineNoteEditor } from "@/components/InlineNoteEditor";
-import { cardImageSrc } from "@/lib/ipc";
+import { ImageCard, resolveImageStatus } from "@/apps/drawer/ImageCard";
+import { blobImageUrl, cardImageSrc } from "@/lib/ipc";
 import { countNoteTasks, toggleAllNoteTasks } from "@/lib/noteTasks";
 import type { DrawerCard, EdgeSide } from "@/types/card";
 
 const BASE_CARD_WIDTH = 264;
+const BASE_IMAGE_LOADING_SIZE = 188;
+const BASE_IMAGE_READY_WIDTH = 240;
 const MIN_CARD_SCALE = 1.0;
 const MAX_CARD_SCALE = 2.2;
 const MIN_NOTE_WIDTH = 264;
@@ -65,6 +72,11 @@ interface PileCardProps {
   onHoverCard: (cardId: string | null) => void;
   onOpenFile: (path: string) => void;
   onRevealFile: (path: string) => void;
+  onOpenUrl?: (url: string) => void;
+  onRetryImageDownload?: (cardId: string) => void;
+  onCancelImageDownload?: (cardId: string) => void;
+  onOutboundDrag?: (card: DrawerCard) => void;
+  isMissing?: boolean;
   isExeEcoExempt?: boolean;
   onToggleEcoExempt?: (exePath: string, exempt: boolean) => void;
   onTrimWorkingSet?: (card: DrawerCard) => void;
@@ -210,6 +222,11 @@ export const PileCard = memo(function PileCard({
   onHoverCard,
   onOpenFile,
   onRevealFile,
+  onOpenUrl,
+  onRetryImageDownload,
+  onCancelImageDownload,
+  onOutboundDrag,
+  isMissing = false,
   isExeEcoExempt = false,
   onToggleEcoExempt,
   onTrimWorkingSet,
@@ -303,7 +320,12 @@ export const PileCard = memo(function PileCard({
 
   const cardScale = clampScale(card.scale ?? 1.0);
   const isNoteCard = card.payload.type === "pin_note";
+  const isImageCard = card.payload.type === "pin_image";
+  const imageCardStatus =
+    card.payload.type === "pin_image" ? resolveImageStatus(card.payload) : null;
   const isFileIconCard = card.payload.type === "drop_file";
+  const isWebLinkCard =
+    card.payload.type === "drop_text" && card.payload.is_url;
   const noteWidth =
     card.payload.type === "pin_note" &&
     typeof card.payload.drawer_width === "number"
@@ -318,12 +340,21 @@ export const PileCard = memo(function PileCard({
   const Icon = meta.icon;
 
   const isNearReleaseEdge = (clientX: number, nextX: number): boolean => {
-    if (isFileIconCard) return false;
+    if (isWebLinkCard) return false;
+    if (isImageCard && imageCardStatus !== "ready") return false;
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return false;
-    const visualWidth = isNoteCard
-      ? noteWidth
-      : Math.round(BASE_CARD_WIDTH * cardScale);
+    const visualWidth = isFileIconCard
+      ? 92
+      : isNoteCard
+        ? noteWidth
+        : isImageCard
+          ? Math.round(
+              (imageCardStatus === "ready"
+                ? BASE_IMAGE_READY_WIDTH
+                : BASE_IMAGE_LOADING_SIZE) * cardScale,
+            )
+          : Math.round(BASE_CARD_WIDTH * cardScale);
     const visualRight = nextX + visualWidth;
     return side === "right"
       ? clientX <= rect.left + 48 || nextX <= -36
@@ -467,7 +498,7 @@ export const PileCard = memo(function PileCard({
     const baseCardX = card.pile_x;
     const baseCardY = card.pile_y;
     const rot = card.rotation;
-    const isFile = isFileIconCard;
+    const isFile = isFileIconCard || isWebLinkCard;
     const nowMs = performance.now();
 
     dragOrigin.current = {
@@ -654,6 +685,43 @@ export const PileCard = memo(function PileCard({
       }
 
       const edge = isNearReleaseEdge(ev.clientX, origin.cardX + dx);
+      // Seamless handoff to native Windows OLE DoDragDrop when dragging a local file card
+      // (or holding Shift while dragging an image card) across the drawer release edge!
+      const wantsOutboundOle =
+        edge &&
+        onOutboundDrag &&
+        (isFileIconCard ||
+          (card.payload.type === "pin_image" &&
+            imageCardStatus === "ready" &&
+            ev.shiftKey));
+      if (wantsOutboundOle) {
+        cleanup();
+        if (origin.rafId !== null) {
+          window.cancelAnimationFrame(origin.rafId);
+          origin.rafId = null;
+        }
+        if (origin.captureEl) {
+          try {
+            if (origin.captureEl.hasPointerCapture(origin.pointerId)) {
+              origin.captureEl.releasePointerCapture(origin.pointerId);
+            }
+          } catch {
+            // ignore
+          }
+        }
+        if (cardRef.current) {
+          cardRef.current.style.transform = isFile
+            ? "scale(1)"
+            : `rotate(${rot}deg)`;
+        }
+        dragOrigin.current = null;
+        setDragging(false);
+        setNearEdge(false);
+        onDragStateChange(false, false);
+        onOutboundDrag(card);
+        return;
+      }
+
       if (edge !== origin.lastEdge) {
         origin.lastEdge = edge;
         setNearEdge(edge);
@@ -877,9 +945,14 @@ export const PileCard = memo(function PileCard({
             }}
             onDoubleClick={(e) => {
               e.stopPropagation();
+              if (isMissing) return;
               onOpenFile(filePayload.file_path);
             }}
-            title={`${filePayload.display_name}\n${filePayload.file_path}\n双击直接打开`}
+            title={
+              isMissing
+                ? `文件已被移动或删除\n${filePayload.file_path}`
+                : `${filePayload.display_name}\n${filePayload.file_path}\n双击直接打开`
+            }
             style={{
               left: card.pile_x,
               top: card.pile_y,
@@ -890,12 +963,21 @@ export const PileCard = memo(function PileCard({
             }}
             className={`group pile-card ${flyClass} ${
               dragging ? "dragging cursor-grabbing" : "cursor-grab"
-            } absolute flex w-[92px] flex-col items-center rounded-2xl border border-[#e2d7c6] bg-[#fffdf9]/95 px-2 pt-2.5 pb-2 select-none ${
+            } absolute flex w-[92px] flex-col items-center rounded-2xl border px-2 pt-2.5 pb-2 select-none ${
+              isMissing
+                ? "border-rose-300/90 bg-[#fff8f8]/95"
+                : "border-[#e2d7c6] bg-[#fffdf9]/95"
+            } ${
               dragging
                 ? "shadow-[0_14px_28px_rgba(52,34,16,0.3)] ring-1 ring-amber-500/40"
                 : "shadow-[0_4px_12px_rgba(52,34,16,0.16)] hover:border-[#cbb89d] hover:shadow-[0_8px_18px_rgba(52,34,16,0.22)]"
             }`}
           >
+            {isMissing && (
+              <span className="absolute top-1 left-1 z-20 rounded bg-rose-600/90 px-1 py-0.2 text-[8.5px] font-semibold leading-tight text-white shadow-xs">
+                已失效
+              </span>
+            )}
             {card.is_starred && (
               <Star
                 className="absolute top-1.5 right-1.5 h-3 w-3 text-amber-600"
@@ -903,7 +985,11 @@ export const PileCard = memo(function PileCard({
               />
             )}
 
-            <div className="mb-1.5 flex h-12 w-12 items-center justify-center rounded-xl bg-[#f5efe4] shadow-inner">
+            <div
+              className={`mb-1.5 flex h-12 w-12 items-center justify-center rounded-xl bg-[#f5efe4] shadow-inner ${
+                isMissing ? "grayscale opacity-50" : ""
+              }`}
+            >
               {filePayload.icon_data_url ? (
                 <img
                   src={filePayload.icon_data_url}
@@ -926,20 +1012,32 @@ export const PileCard = memo(function PileCard({
 
         <ContextMenu.Portal>
           <ContextMenu.Content className="z-[10000] min-w-40 rounded-md border border-stone-300 bg-[#fdfcfa] p-1 text-xs text-stone-700 shadow-xl">
-            <ContextMenu.Item
-              onSelect={() => onOpenFile(filePayload.file_path)}
-              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium outline-none hover:bg-stone-100"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              打开文件 / 启动
-            </ContextMenu.Item>
-            <ContextMenu.Item
-              onSelect={() => onRevealFile(filePayload.file_path)}
-              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-              打开所在位置
-            </ContextMenu.Item>
+            {isMissing ? (
+              <ContextMenu.Item
+                onSelect={() => onRemove(card.id)}
+                className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium text-rose-700 outline-none hover:bg-rose-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                移除失效快捷方式
+              </ContextMenu.Item>
+            ) : (
+              <>
+                <ContextMenu.Item
+                  onSelect={() => onOpenFile(filePayload.file_path)}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium outline-none hover:bg-stone-100"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  打开文件 / 启动
+                </ContextMenu.Item>
+                <ContextMenu.Item
+                  onSelect={() => onRevealFile(filePayload.file_path)}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  打开所在位置
+                </ContextMenu.Item>
+              </>
+            )}
             <ContextMenu.Item
               onSelect={() => onToggleStar(card.id)}
               className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
@@ -954,6 +1052,114 @@ export const PileCard = memo(function PileCard({
             >
               <Trash2 className="h-3.5 w-3.5" />
               移除快捷方式
+            </ContextMenu.Item>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
+    );
+  }
+
+  // Dedicated compact rounded web-link bookmark card
+  if (isWebLinkCard && card.payload.type === "drop_text") {
+    const linkUrl = card.payload.content;
+    let hostLabel = linkUrl;
+    try {
+      hostLabel = new URL(linkUrl).hostname.replace(/^www\./, "");
+    } catch {
+      // keep raw
+    }
+    return (
+      <ContextMenu.Root>
+        <ContextMenu.Trigger asChild>
+          <div
+            ref={cardRef}
+            onAnimationEnd={() => setFlyDone(true)}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              setFlyDone(true);
+              handlePointerDown(e);
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              onOpenUrl?.(linkUrl);
+            }}
+            title={`${card.title}\n${linkUrl}\n双击在浏览器打开`}
+            style={{
+              left: card.pile_x,
+              top: card.pile_y,
+              zIndex: dragging ? 9999 : card.z_index,
+              transform: dragging
+                ? `translate3d(${dragOrigin.current?.lastDx ?? 0}px, ${dragOrigin.current?.lastDy ?? 0}px, 0) scale(1.06)`
+                : "scale(1)",
+            }}
+            className={`group pile-card ${flyClass} ${
+              dragging ? "dragging cursor-grabbing" : "cursor-grab"
+            } absolute flex w-[112px] flex-col items-center rounded-2xl border border-[#d6e0ea] bg-[#fbfdff]/95 px-2.5 pt-2.5 pb-2 select-none ${
+              dragging
+                ? "shadow-[0_14px_28px_rgba(30,52,82,0.28)] ring-1 ring-sky-500/40"
+                : "shadow-[0_4px_12px_rgba(30,52,82,0.14)] hover:border-[#b4cae0] hover:shadow-[0_8px_18px_rgba(30,52,82,0.2)]"
+            }`}
+          >
+            {card.is_starred && (
+              <Star
+                className="absolute top-1.5 right-1.5 h-3 w-3 text-amber-600"
+                fill="currentColor"
+              />
+            )}
+
+            <div className="mb-1.5 flex h-11 w-11 items-center justify-center rounded-xl bg-sky-50 text-sky-700 shadow-inner">
+              {card.payload.icon_hash && blobImageUrl(card.payload.icon_hash) ? (
+                <img
+                  src={blobImageUrl(card.payload.icon_hash) ?? undefined}
+                  alt=""
+                  draggable={false}
+                  decoding="async"
+                  className="h-7 w-7 rounded-md object-contain"
+                />
+              ) : (
+                <Globe className="h-6 w-6" />
+              )}
+            </div>
+
+            <span className="line-clamp-2 w-full break-words text-center text-[11px] leading-tight font-medium text-stone-800">
+              {card.title}
+            </span>
+            <span className="mt-0.5 w-full truncate text-center text-[9.5px] text-sky-700/80">
+              {hostLabel}
+            </span>
+          </div>
+        </ContextMenu.Trigger>
+
+        <ContextMenu.Portal>
+          <ContextMenu.Content className="z-[10000] min-w-40 rounded-md border border-stone-300 bg-[#fdfcfa] p-1 text-xs text-stone-700 shadow-xl">
+            <ContextMenu.Item
+              onSelect={() => onOpenUrl?.(linkUrl)}
+              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium outline-none hover:bg-stone-100"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              在浏览器中打开
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              onSelect={() => void navigator.clipboard.writeText(linkUrl)}
+              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              复制链接
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              onSelect={() => onToggleStar(card.id)}
+              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+            >
+              <Star className="h-3.5 w-3.5" />
+              {card.is_starred ? "取消星标" : "星标收藏"}
+            </ContextMenu.Item>
+            <ContextMenu.Separator className="my-1 h-px bg-stone-200" />
+            <ContextMenu.Item
+              onSelect={() => onRemove(card.id)}
+              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-rose-700 outline-none hover:bg-rose-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              移除书签
             </ContextMenu.Item>
           </ContextMenu.Content>
         </ContextMenu.Portal>
@@ -981,7 +1187,9 @@ export const PileCard = memo(function PileCard({
             if ((e.target as HTMLElement).closest("[data-resize-handle='true']")) {
               return;
             }
-            if (card.kind === "window" || card.payload.type === "pin_image") {
+            if (card.kind === "window") {
+              onReleaseToDesktop(card);
+            } else if (card.payload.type === "pin_image" && imageCardStatus === "ready") {
               onReleaseToDesktop(card);
             }
           }}
@@ -991,7 +1199,13 @@ export const PileCard = memo(function PileCard({
               top: card.pile_y,
               width: isNoteCard
                 ? `${noteWidth}px`
-                : `${Math.round(BASE_CARD_WIDTH * cardScale)}px`,
+                : isImageCard
+                  ? `${Math.round(
+                      (imageCardStatus === "ready"
+                        ? BASE_IMAGE_READY_WIDTH
+                        : BASE_IMAGE_LOADING_SIZE) * cardScale,
+                    )}px`
+                  : `${Math.round(BASE_CARD_WIDTH * cardScale)}px`,
               height: isNoteCard ? `${noteHeight}px` : undefined,
               zIndex: isInteracting ? 9999 : card.z_index,
               willChange: isInteracting ? "transform" : undefined,
@@ -1074,7 +1288,8 @@ export const PileCard = memo(function PileCard({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 border-b border-stone-200/80 px-2.5 py-1.5">
+          {!isImageCard && (
+            <div className="flex items-center justify-between gap-2 border-b border-stone-200/80 px-2.5 py-1.5">
             <div className="flex min-w-0 items-center gap-1.5">
               {card.payload.type === "window" && card.payload.icon_data_url && (
                 <img
@@ -1196,8 +1411,17 @@ export const PileCard = memo(function PileCard({
               </button>
             </div>
           </div>
+          )}
 
-          <div className={isNoteCard ? "flex min-h-0 flex-1 flex-col p-2" : "p-2"}>
+          <div
+            className={
+              isNoteCard
+                ? "flex min-h-0 flex-1 flex-col p-2"
+                : isImageCard
+                  ? "p-1.5"
+                  : "p-2"
+            }
+          >
             {card.payload.type === "window" && (() => {
               const winImgSrc = cardImageSrc(card.payload);
               return (
@@ -1222,19 +1446,18 @@ export const PileCard = memo(function PileCard({
               );
             })()}
 
-            {card.payload.type === "pin_image" && (() => {
-              const pinImgSrc = cardImageSrc(card.payload);
-              return pinImgSrc ? (
-                <img
-                  src={pinImgSrc}
-                  alt={card.title}
-                  decoding="async"
-                  draggable={false}
-                  style={{ maxHeight: `${Math.round(180 * cardScale)}px` }}
-                  className="w-full border border-stone-200 object-contain"
-                />
-              ) : null;
-            })()}
+            {card.payload.type === "pin_image" && (
+              <ImageCard
+                card={card}
+                payload={card.payload}
+                onReleaseToDesktop={onReleaseToDesktop}
+                onCopyImage={onCopyImage}
+                onOpenUrl={onOpenUrl}
+                onRetryDownload={onRetryImageDownload}
+                onCancelDownload={onCancelImageDownload}
+                onToggleStar={onToggleStar}
+              />
+            )}
 
             {card.payload.type === "pin_note" && (
               <InlineNoteEditor
@@ -1256,14 +1479,16 @@ export const PileCard = memo(function PileCard({
 
       <ContextMenu.Portal>
         <ContextMenu.Content className="z-[10000] min-w-40 rounded-md border border-stone-300 bg-[#fdfcfa] p-1 text-xs text-stone-700 shadow-xl">
-          <ContextMenu.Item
-            onSelect={() => onReleaseToDesktop(card)}
-            className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium outline-none hover:bg-stone-100"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-            {card.kind === "window" ? "原位重放软件" : "贴出到桌面"}
-          </ContextMenu.Item>
-          {(card.payload.type === "pin_image" ||
+          {(!isImageCard || imageCardStatus === "ready") && (
+            <ContextMenu.Item
+              onSelect={() => onReleaseToDesktop(card)}
+              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium outline-none hover:bg-stone-100"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              {card.kind === "window" ? "原位重放软件" : "按原比例贴到桌面"}
+            </ContextMenu.Item>
+          )}
+          {((card.payload.type === "pin_image" && imageCardStatus === "ready") ||
             card.payload.type === "window") && (
             <ContextMenu.Item
               onSelect={() => onCopyImage(card.id)}
@@ -1273,6 +1498,65 @@ export const PileCard = memo(function PileCard({
               复制图片 (Ctrl+C)
             </ContextMenu.Item>
           )}
+          {card.payload.type === "pin_image" &&
+            (imageCardStatus === "pending" || imageCardStatus === "downloading") &&
+            onCancelImageDownload && (
+              <ContextMenu.Item
+                onSelect={() => onCancelImageDownload(card.id)}
+                className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+              >
+                <X className="h-3.5 w-3.5" />
+                取消下载
+              </ContextMenu.Item>
+            )}
+          {card.payload.type === "pin_image" &&
+            (imageCardStatus === "failed" || imageCardStatus === "unavailable") &&
+            card.payload.source_url &&
+            onRetryImageDownload && (
+              <ContextMenu.Item
+                onSelect={() => onRetryImageDownload(card.id)}
+                className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium outline-none hover:bg-stone-100"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                重试下载图片
+              </ContextMenu.Item>
+            )}
+          {card.payload.type === "pin_image" &&
+            (card.payload.source_page || card.payload.source_url) && (
+              <>
+                <ContextMenu.Item
+                  onSelect={() => {
+                    if (card.payload.type === "pin_image") {
+                      const target =
+                        card.payload.source_page || card.payload.source_url;
+                      if (target) onOpenUrl?.(target);
+                    }
+                  }}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+                >
+                  <Globe className="h-3.5 w-3.5 text-sky-700" />
+                  打开来源网页
+                </ContextMenu.Item>
+                {card.payload.source_url && (
+                  <ContextMenu.Item
+                    onSelect={() => {
+                      if (
+                        card.payload.type === "pin_image" &&
+                        card.payload.source_url
+                      ) {
+                        void navigator.clipboard.writeText(
+                          card.payload.source_url,
+                        );
+                      }
+                    }}
+                    className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    复制图片链接
+                  </ContextMenu.Item>
+                )}
+              </>
+            )}
           {card.payload.type === "window" && (
             <>
               {onToggleEcoExempt && card.payload.identity.exe_path && (

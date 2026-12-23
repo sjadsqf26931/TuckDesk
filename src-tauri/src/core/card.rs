@@ -20,11 +20,27 @@ pub enum CardLocation {
     Workspace,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageStatus {
+    Pending,
+    Downloading,
+    Ready,
+    Failed,
+    Unavailable,
+}
+
+fn default_image_status_ready() -> ImageStatus {
+    ImageStatus::Ready
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CardPayload {
     PinImage {
         blob_hash: String,
+        #[serde(default)]
+        thumbnail_blob_hash: Option<String>,
         mime: String,
         width: u32,
         height: u32,
@@ -32,6 +48,14 @@ pub enum CardPayload {
         opacity: f32,
         #[serde(default)]
         preview_data_url: Option<String>,
+        #[serde(default)]
+        source_url: Option<String>,
+        #[serde(default)]
+        source_page: Option<String>,
+        #[serde(default = "default_image_status_ready")]
+        status: ImageStatus,
+        #[serde(default)]
+        error: Option<String>,
     },
     PinNote {
         content: String,
@@ -54,6 +78,8 @@ pub enum CardPayload {
     DropText {
         content: String,
         is_url: bool,
+        #[serde(default)]
+        icon_hash: Option<String>,
     },
     Window {
         identity: WindowIdentity,

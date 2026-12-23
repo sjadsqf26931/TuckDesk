@@ -64,6 +64,17 @@ export function cardImageSrc(payload: CardPayload): string | null {
   return null;
 }
 
+export function cardThumbSrc(payload: CardPayload): string | null {
+  if (payload.type === "pin_image") {
+    return (
+      blobImageUrl(payload.thumbnail_blob_hash) ??
+      payload.preview_data_url ??
+      blobImageUrl(payload.blob_hash)
+    );
+  }
+  return cardImageSrc(payload);
+}
+
 export async function ipcGetRuntimeInfo(): Promise<RuntimeInfo> {
   if (!isTauriRuntime()) {
     return {
@@ -179,9 +190,81 @@ export async function ipcPasteClipboardFiles(): Promise<DrawerCard[]> {
   return invoke<DrawerCard[]>("paste_clipboard_files");
 }
 
+export async function ipcPasteClipboardImage(): Promise<DrawerCard | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<DrawerCard | null>("paste_clipboard_image");
+}
+
+export async function ipcStartCardOutboundDrag(cardId: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("start_card_outbound_drag", { cardId });
+}
+
 export async function ipcOpenFileLink(path: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("open_file_link", { path });
+}
+
+export async function ipcOpenWebUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("open_web_url", { url });
+}
+
+export async function ipcAddWebLink(
+  url: string,
+  title?: string,
+): Promise<DrawerCard | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<DrawerCard>("add_web_link_card", {
+    url,
+    title: title ?? null,
+  });
+}
+
+export async function ipcAddInlineImage(
+  dataUrl: string,
+  title?: string,
+  sourceUrl?: string,
+): Promise<DrawerCard | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<DrawerCard>("add_inline_image_card", {
+    dataUrl,
+    title: title ?? null,
+    sourceUrl: sourceUrl ?? null,
+  });
+}
+
+export async function ipcAddWebImage(
+  imageUrl: string,
+  pageUrl?: string,
+  title?: string,
+): Promise<DrawerCard | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<DrawerCard>("add_web_image_card", {
+    imageUrl,
+    pageUrl: pageUrl ?? null,
+    title: title ?? null,
+  });
+}
+
+export async function ipcRetryImageDownload(cardId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("retry_image_card_download", { cardId });
+}
+
+export async function ipcCancelImageDownload(cardId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("cancel_image_card_download", { cardId });
+}
+
+export async function ipcCheckMissingFileLinks(): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<string[]>("check_missing_file_links");
+}
+
+export async function ipcPurgeMissingFileLinks(): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>("purge_missing_file_links");
 }
 
 export async function ipcRevealFileLink(path: string): Promise<void> {
@@ -344,6 +427,21 @@ export async function ipcGetAutoOpenOnStash(): Promise<boolean> {
 export async function ipcSetAutoOpenOnStash(enabled: boolean): Promise<boolean> {
   if (!isTauriRuntime()) return enabled;
   return invoke<boolean>("set_auto_open_on_stash", { enabled });
+}
+
+export async function ipcGetOnboardingState(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("get_onboarding_state");
+}
+
+export async function ipcSetOnboardingState(stateJson: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_onboarding_state", { stateJson });
+}
+
+export async function ipcResetOnboardingState(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("reset_onboarding_state");
 }
 
 export async function onTauriEvent<T>(

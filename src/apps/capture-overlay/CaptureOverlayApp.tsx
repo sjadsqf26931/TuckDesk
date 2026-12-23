@@ -21,6 +21,7 @@ import {
   type CapturedFrameMeta,
   type WindowSnapRect,
 } from "@/lib/ipc";
+import { loadOnboardingState, patchOnboardingState } from "@/lib/onboarding";
 
 interface DipRect {
   x: number;
@@ -277,6 +278,26 @@ export function CaptureOverlayApp() {
   const [selection, setSelection] = useState<DipRect | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [showFirstCaptureTip, setShowFirstCaptureTip] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    void loadOnboardingState().then((st) => {
+      if (mounted && !st.tips_seen.capture_tooltip) {
+        setShowFirstCaptureTip(true);
+      }
+      if (!st.tasks_done.used_capture || !st.tips_seen.capture_tooltip) {
+        void patchOnboardingState((prev) => ({
+          ...prev,
+          tips_seen: { ...prev.tips_seen, capture_tooltip: true },
+          tasks_done: { ...prev.tasks_done, used_capture: true },
+        }));
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   // WeChat-style drawing state
   const [activeTool, setActiveTool] = useState<DrawTool | null>(null);
@@ -720,6 +741,25 @@ export function CaptureOverlayApp() {
       {/* Dim overlay when no active window/selection cutout is shown */}
       {!activeBox && (
         <div className="pointer-events-none fixed inset-0 bg-stone-950/42" />
+      )}
+
+      {/* Stage 2 first-time screenshot contextual tooltip */}
+      {showFirstCaptureTip && !selection && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed top-14 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-amber-400/50 bg-stone-900/92 px-3.5 py-2 text-xs text-amber-100 shadow-xl backdrop-blur-sm"
+        >
+          <span>
+            首次使用截图：鼠标悬停自动吸附窗口，拖拽可自由框选；完成截图会自动复制到剪贴板！
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowFirstCaptureTip(false)}
+            className="rounded bg-amber-500/25 px-2 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/40"
+          >
+            知道了
+          </button>
+        </div>
       )}
 
       {/* Top hint bar before selection */}

@@ -351,7 +351,7 @@ pub fn stash_specific_hwnd(
             // UIPI / elevated process rejected SW_HIDE — rollback immediately without encoding
             remove_from_journal(journal_path, identity.hwnd);
             return Err(format!(
-                "无法隐藏「{}」（可能是管理员权限或系统受保护窗口）",
+                "无法收纳「{}」：该窗口以管理员权限运行，TuckDesk 现以普通权限运行（以支持浏览器拖拽）",
                 title
             ));
         }

@@ -74,6 +74,7 @@ impl DrawerDatabase {
             serde_json::from_str(&payload_str).unwrap_or(CardPayload::DropText {
                 content: String::new(),
                 is_url: false,
+                icon_hash: None,
             });
 
         Ok(DrawerCard {

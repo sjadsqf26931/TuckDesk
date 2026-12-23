@@ -7,4 +7,5 @@ pub mod ole;
 pub mod resource_mgr;
 pub mod screenshot;
 pub mod single_instance;
+pub mod web_fetch;
 pub mod window_mgr;

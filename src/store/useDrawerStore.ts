@@ -43,7 +43,7 @@ interface DrawerStore {
     height: number | null,
     persist: boolean,
   ) => void;
-  tidyPile: () => void;
+  tidyPile: (viewportW: number, viewportH: number, visibleIds?: Set<string>) => void;
 
   toggleStar: (id: string) => void;
   togglePinToDesktop: (id: string) => void;
@@ -318,19 +318,100 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
       return { cards };
     }),
 
-  tidyPile: () =>
+  tidyPile: (viewportW, viewportH, visibleIds) =>
     set((state) => {
+      const pad = 16;
+      const gap = 14;
+      const bottomReserve = 76;
+      const safeW = Math.max(300, Math.round(viewportW || 480));
+      const safeH = Math.max(280, Math.round(viewportH || 680));
+      const usableW = Math.max(264, safeW - pad * 2);
+      const usableH = Math.max(200, safeH - pad - bottomReserve);
+
+      const estimateCardSize = (c: DrawerCard): { w: number; h: number } => {
+        switch (c.payload.type) {
+          case "drop_file":
+            return { w: 92, h: 96 };
+          case "drop_text":
+            return c.payload.is_url ? { w: 112, h: 106 } : { w: 220, h: 140 };
+          case "pin_image": {
+            if (c.payload.status && c.payload.status !== "ready") {
+              return { w: 188, h: 188 };
+            }
+            const iw = c.payload.width || 240;
+            const ih = c.payload.height || 180;
+            const w = 240;
+            const h = Math.round(Math.min(260, Math.max(100, (w * ih) / Math.max(1, iw))));
+            return { w, h };
+          }
+          case "pin_note":
+            return { w: 264, h: 220 };
+          case "window":
+            return { w: 264, h: 192 };
+          default:
+            return { w: 240, h: 180 };
+        }
+      };
+
+      const targetIndices: number[] = [];
+      state.cards.forEach((c, idx) => {
+        if (c.location === "drawer" && (!visibleIds || visibleIds.has(c.id))) {
+          targetIndices.push(idx);
+        }
+      });
+
+      if (targetIndices.length === 0) return state;
+
+      // Pass 1: natural row-wrapping flow inside usableW
+      type Placed = { idx: number; x: number; y: number; w: number; h: number };
+      const placed: Placed[] = [];
+      let curX = pad;
+      let curY = pad;
+      let rowH = 0;
+
+      for (const idx of targetIndices) {
+        const { w, h } = estimateCardSize(state.cards[idx]);
+        if (curX > pad && curX + w > pad + usableW) {
+          curX = pad;
+          curY += rowH + gap;
+          rowH = 0;
+        }
+        placed.push({ idx, x: curX, y: curY, w, h });
+        curX += w + gap;
+        rowH = Math.max(rowH, h);
+      }
+
+      // Pass 2: if total height exceeds visible drawer height, compress Y proportionally so every card stays inside
+      const maxBottom = placed.reduce((m, p) => Math.max(m, p.y + p.h), pad);
+      const maxTop = placed.reduce((m, p) => Math.max(m, p.y), pad);
+      const overflowY = maxBottom - (pad + usableH);
+      const compressRatio =
+        overflowY > 0 && maxTop > pad
+          ? Math.max(0.18, (usableH - Math.min(rowH, usableH * 0.6)) / Math.max(1, maxTop - pad))
+          : 1;
+
+      const layoutMap = new Map<number, { x: number; y: number; z: number }>();
+      placed.forEach((p, order) => {
+        const rawY = pad + (p.y - pad) * compressRatio;
+        const maxAllowedX = Math.max(pad, safeW - p.w - pad);
+        const maxAllowedY = Math.max(pad, safeH - p.h - bottomReserve);
+        const clampedX = Math.round(Math.min(maxAllowedX, Math.max(pad, p.x)));
+        const clampedY = Math.round(Math.min(maxAllowedY, Math.max(pad, rawY)));
+        layoutMap.set(p.idx, { x: clampedX, y: clampedY, z: order + 1 });
+      });
+
       const cards = state.cards.map((c, idx) => {
-        const col = idx % 2;
-        const row = Math.floor(idx / 2);
+        const pos = layoutMap.get(idx);
+        if (!pos) return c;
         const updated: DrawerCard = {
           ...c,
-          pile_x: 18 + col * 240,
-          pile_y: 18 + row * 185,
+          pile_x: pos.x,
+          pile_y: pos.y,
           rotation: 0,
           scale: 1,
-          z_index: idx + 1,
+          z_index: pos.z,
           justArrived: false,
+          updated_at: Date.now(),
           payload:
             c.payload.type === "pin_note"
               ? { ...c.payload, drawer_width: null, drawer_height: null }
@@ -355,6 +436,23 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
 
   togglePinToDesktop: (id) =>
     set((state) => {
+      const target = state.cards.find((c) => c.id === id);
+      if (!target) return state;
+      if (
+        target.payload.type !== "pin_note" &&
+        target.payload.type !== "pin_image"
+      ) {
+        return state;
+      }
+      if (
+        target.payload.type === "pin_image" &&
+        target.location !== "desktop" &&
+        ((target.payload.status && target.payload.status !== "ready") ||
+          !target.payload.blob_hash)
+      ) {
+        return { toast: "图片仍在加载中或下载失败，暂无法贴到桌面" };
+      }
+
       const pending = noteSaveTimers.get(id);
       if (pending !== undefined) {
         window.clearTimeout(pending);
@@ -365,7 +463,10 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
         const nextLoc = c.location === "desktop" ? "drawer" : "desktop";
         const updated: DrawerCard = { ...c, location: nextLoc, updated_at: Date.now() };
         if (nextLoc === "desktop") {
-          void ipcPinCardToDesktop(updated);
+          void ipcPinCardToDesktop(updated).catch((err) => {
+            set({ toast: String(err) });
+            void get().hydrateFromBackend();
+          });
         } else {
           void ipcUnpinCardToDrawer(id);
         }

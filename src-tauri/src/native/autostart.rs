@@ -1,24 +1,59 @@
-//! Windows Task Scheduler based auto-start manager.
-//! Uses `schtasks.exe` with `/SC ONLOGON /RL HIGHEST` so elevated (`requireAdministrator`)
-//! portable binaries launch cleanly on user sign-in without triggering a UAC prompt.
+//! Windows HKCU Run registry auto-start manager (works cleanly under Medium IL / `asInvoker`).
+//! Also detects and best-effort cleans up legacy elevated Task Scheduler task `TuckDesk_AutoStart`.
 
 #[cfg(target_os = "windows")]
-const AUTOSTART_TASK_NAME: &str = "TuckDesk_AutoStart";
+const LEGACY_AUTOSTART_TASK_NAME: &str = "TuckDesk_AutoStart";
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg(target_os = "windows")]
-pub fn is_auto_start_enabled() -> bool {
+fn is_legacy_task_present() -> bool {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
     Command::new("schtasks")
-        .args(["/Query", "/TN", AUTOSTART_TASK_NAME])
+        .args(["/Query", "/TN", LEGACY_AUTOSTART_TASK_NAME])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map(|out| out.status.success())
         .unwrap_or(false)
+}
+
+#[cfg(target_os = "windows")]
+fn delete_legacy_task_best_effort() {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    let _ = Command::new("schtasks")
+        .args(["/Delete", "/TN", LEGACY_AUTOSTART_TASK_NAME, "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+}
+
+#[cfg(target_os = "windows")]
+fn is_hkcu_run_enabled() -> bool {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+
+    let mut size: u32 = 0;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Run"),
+            w!("TuckDesk"),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut size),
+        )
+    };
+    status.is_ok() && size > 2
+}
+
+#[cfg(target_os = "windows")]
+pub fn is_auto_start_enabled() -> bool {
+    is_hkcu_run_enabled() || is_legacy_task_present()
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -28,52 +63,74 @@ pub fn is_auto_start_enabled() -> bool {
 
 #[cfg(target_os = "windows")]
 pub fn set_auto_start_enabled(enabled: bool) -> Result<bool, String> {
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
+    use windows::core::w;
+    use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
 
     if enabled {
         let exe_path = std::env::current_exe()
             .map_err(|e| format!("无法获取当前程序路径: {e}"))?;
         let exe_str = exe_path.to_string_lossy().to_string();
-        let tr_arg = format!("\"{exe_str}\"");
+        let quoted = format!("\"{exe_str}\"");
+        let wide: Vec<u16> = quoted.encode_utf16().chain(std::iter::once(0)).collect();
+        let bytes = unsafe {
+            std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2)
+        };
 
-        let output = Command::new("schtasks")
-            .args([
-                "/Create",
-                "/F",
-                "/TN",
-                AUTOSTART_TASK_NAME,
-                "/SC",
-                "ONLOGON",
-                "/RL",
-                "HIGHEST",
-                "/TR",
-                &tr_arg,
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| format!("调用系统任务计划程序失败: {e}"))?;
+        unsafe {
+            let mut hkey = HKEY::default();
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                w!(r"Software\Microsoft\Windows\CurrentVersion\Run"),
+                0,
+                None,
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                None,
+                &mut hkey,
+                None,
+            )
+            .ok()
+            .map_err(|e| format!("打开注册表启动项失败: {e}"))?;
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            let detail = if !stderr.is_empty() { stderr } else { stdout };
-            return Err(if detail.is_empty() {
-                "创建开机自启任务失败（请确认以管理员身份运行）".to_string()
-            } else {
-                format!("创建开机自启任务失败: {detail}")
-            });
+            let set_res = RegSetValueExW(hkey, w!("TuckDesk"), 0, REG_SZ, Some(bytes));
+            let _ = RegCloseKey(hkey);
+            set_res
+                .ok()
+                .map_err(|e| format!("写入开机自启注册表项失败: {e}"))?;
         }
+
+        // Best-effort remove legacy elevated task so it won't relaunch elevated
+        delete_legacy_task_best_effort();
         Ok(true)
     } else {
-        let output = Command::new("schtasks")
-            .args(["/Delete", "/TN", AUTOSTART_TASK_NAME, "/F"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| format!("调用系统任务计划程序失败: {e}"))?;
+        unsafe {
+            let mut hkey = HKEY::default();
+            let open_res = RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                w!(r"Software\Microsoft\Windows\CurrentVersion\Run"),
+                0,
+                KEY_SET_VALUE,
+                &mut hkey,
+            );
+            if open_res.is_ok() {
+                let del_res = RegDeleteValueW(hkey, w!("TuckDesk"));
+                let _ = RegCloseKey(hkey);
+                if del_res.is_err() && del_res != ERROR_FILE_NOT_FOUND {
+                    return Err(format!("移除开机自启注册表项失败: {:?}", del_res));
+                }
+            }
+        }
 
-        if !output.status.success() && is_auto_start_enabled() {
-            return Err("移除开机自启任务失败".to_string());
+        delete_legacy_task_best_effort();
+        if is_legacy_task_present() {
+            return Err(
+                "旧版管理员自启任务需管理员权限才能移除，请在「任务计划程序」中删除 TuckDesk_AutoStart"
+                    .to_string(),
+            );
         }
         Ok(false)
     }

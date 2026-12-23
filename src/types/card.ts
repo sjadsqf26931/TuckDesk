@@ -40,16 +40,28 @@ export interface WindowIdentity {
   flags: number;
 }
 
+export type ImageStatus =
+  | "pending"
+  | "downloading"
+  | "ready"
+  | "failed"
+  | "unavailable";
+
 export type CardPayload =
   | {
       type: "pin_image";
       blob_hash: string;
+      thumbnail_blob_hash?: string | null;
       mime: string;
       width: number;
       height: number;
       desktop_rect: CssRectDip | null;
       opacity: number;
       preview_data_url?: string | null;
+      source_url?: string | null;
+      source_page?: string | null;
+      status?: ImageStatus;
+      error?: string | null;
     }
   | {
       type: "pin_note";
@@ -71,6 +83,7 @@ export type CardPayload =
       type: "drop_text";
       content: string;
       is_url: boolean;
+      icon_hash?: string | null;
     }
   | {
       type: "window";

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "SideTray",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "com.sidetray.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -24,7 +24,8 @@
         "shadow": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
-        "visible": false
+        "visible": false,
+        "dragDropEnabled": false
       },
       {
         "label": "stash-beacon",
@@ -38,7 +39,8 @@
         "shadow": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
-        "visible": false
+        "visible": false,
+        "dragDropEnabled": false
       }
     ],
     "security": {

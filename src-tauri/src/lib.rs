@@ -19,7 +19,7 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use uuid::Uuid;
 
-use crate::core::card::{CardKind, CardLocation, CardPayload, DrawerCard};
+use crate::core::card::{CardKind, CardLocation, CardPayload, DrawerCard, ImageStatus};
 use crate::core::edge_fsm::EdgeSide;
 use crate::core::guard::SilenceGuardConfig;
 use crate::core::hit_test::{HitTestRegistry, StickerHitRect};
@@ -35,6 +35,10 @@ use crate::native::hotzone::{
     clamp_drawer_ratio, hide_stash_beacon, resize_drawer_to_cursor, slide_drawer_window,
     EdgeBumpController, EdgeDropAction, MIN_DRAWER_RATIO,
 };
+use crate::native::ole::drag_source::start_outbound_file_drag;
+use crate::native::ole::drop_target::{
+    ensure_native_drop_overlay, set_native_drop_overlay_visible, OleDroppedPayload,
+};
 use crate::native::resource_mgr::{
     apply_gentle_background_throttle, manual_trim_working_set, normalize_exe_key,
     restore_all_resources_from_journal, restore_process_resources, ThrottleOutcome,
@@ -44,6 +48,11 @@ use crate::native::screenshot::{
     store_annotated_png, CapturedFrameMeta, PendingCapture,
 };
 use crate::native::single_instance::SingleInstanceGuard;
+use crate::native::web_fetch::{
+    decode_and_store_image, decode_and_store_image_with_thumb, fetch_page_meta,
+    fetch_remote_image_bytes_cancellable, fetch_url_bytes, open_http_url,
+    read_clipboard_image_bytes, IMAGE_ACCEPT_HEADER,
+};
 use crate::native::window_mgr::{
     find_in_journal, restore_all_from_journal, restore_stashed_window, stash_specific_hwnd,
     stash_window_under_cursor, SavedPlacement, StashedWindowResult, WindowIdentity,
@@ -108,10 +117,12 @@ pub struct AppState {
     pub tray_capture_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pub is_open: Arc<AtomicBool>,
     pub is_dragging_card: Arc<AtomicBool>,
+    pub outbound_drag_active: Arc<AtomicBool>,
     pub ghost_stickers: Arc<Mutex<HashMap<String, isize>>>,
     pub guard_config: Arc<Mutex<SilenceGuardConfig>>,
     pub hit_tests: Mutex<HitTestRegistry>,
     pub pending_capture: Mutex<Option<PendingCapture>>,
+    pub image_download_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl AppState {
@@ -225,10 +236,12 @@ impl AppState {
             tray_capture_item: Mutex::new(None),
             is_open: Arc::new(AtomicBool::new(false)),
             is_dragging_card: Arc::new(AtomicBool::new(false)),
+            outbound_drag_active: Arc::new(AtomicBool::new(false)),
             ghost_stickers: Arc::new(Mutex::new(HashMap::new())),
             guard_config: Arc::new(Mutex::new(SilenceGuardConfig::default())),
             hit_tests: Mutex::new(HitTestRegistry::default()),
             pending_capture: Mutex::new(None),
+            image_download_cancels: Mutex::new(HashMap::new()),
         })
     }
 }
@@ -379,8 +392,24 @@ fn collect_live_blob_hashes(db: &DrawerDatabase) -> HashSet<String> {
                 } => {
                     live.insert(h);
                 }
-                CardPayload::PinImage { blob_hash, .. } => {
-                    live.insert(blob_hash);
+                CardPayload::PinImage {
+                    blob_hash,
+                    thumbnail_blob_hash,
+                    ..
+                } => {
+                    if !blob_hash.is_empty() {
+                        live.insert(blob_hash);
+                    }
+                    if let Some(th) = thumbnail_blob_hash {
+                        if !th.is_empty() {
+                            live.insert(th);
+                        }
+                    }
+                }
+                CardPayload::DropText {
+                    icon_hash: Some(h), ..
+                } => {
+                    live.insert(h);
                 }
                 _ => {}
             }
@@ -557,8 +586,30 @@ fn open_desktop_sticker_window(app: &AppHandle, card: &DrawerCard) -> Result<(),
     }
 
     let rect = match &card.payload {
-        CardPayload::PinNote { desktop_rect, .. } | CardPayload::PinImage { desktop_rect, .. } => {
-            desktop_rect.clone()
+        CardPayload::PinNote { desktop_rect, .. } => desktop_rect.clone(),
+        CardPayload::PinImage {
+            desktop_rect: Some(r),
+            ..
+        } => Some(r.clone()),
+        CardPayload::PinImage {
+            desktop_rect: None,
+            width,
+            height,
+            ..
+        } if *width > 0 && *height > 0 => {
+            let max_w = 520.0_f64;
+            let max_h = 420.0_f64;
+            let iw = *width as f64;
+            let ih = *height as f64;
+            let scale = (max_w / iw).min(max_h / ih).min(1.0);
+            let fit_w = (iw * scale).max(96.0);
+            let fit_h = (ih * scale).max(72.0);
+            Some(CssRectDip {
+                x: 240.0,
+                y: 140.0,
+                width: (fit_w + 8.0).round(),
+                height: (fit_h + 8.0).round(),
+            })
         }
         _ => None,
     }
@@ -1167,6 +1218,11 @@ async fn delete_card(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
+    if let Ok(mut cancels) = state.image_download_cancels.lock() {
+        if let Some(flag) = cancels.remove(&id) {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
     close_desktop_sticker_window(&app, &id);
     {
         let storage = state.storage.lock().map_err(|e| e.to_string())?;
@@ -1184,6 +1240,16 @@ async fn pin_card_to_desktop(
     state: State<'_, AppState>,
     mut card: DrawerCard,
 ) -> Result<(), String> {
+    if let CardPayload::PinImage {
+        ref blob_hash,
+        status,
+        ..
+    } = card.payload
+    {
+        if status != ImageStatus::Ready || blob_hash.is_empty() {
+            return Err("图片仍在加载中或下载失败，暂无法贴到桌面".to_string());
+        }
+    }
     let side = state.side.lock().map(|s| *s).unwrap_or(EdgeSide::Right);
     match &mut card.payload {
         CardPayload::PinNote {
@@ -1256,6 +1322,929 @@ fn paste_clipboard_files(
 #[tauri::command]
 fn open_file_link(path: String) -> Result<(), String> {
     open_file_or_shell(&path)
+}
+
+#[tauri::command]
+fn open_web_url(url: String) -> Result<(), String> {
+    open_http_url(&url)
+}
+
+#[tauri::command]
+async fn paste_clipboard_image(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<DrawerCard>, String> {
+    let blobs_dir = {
+        let storage = state.storage.lock().map_err(|e| e.to_string())?;
+        storage.paths.blobs_dir.clone()
+    };
+
+    let decoded = tauri::async_runtime::spawn_blocking(move || {
+        let Some(raw) = read_clipboard_image_bytes() else {
+            return Ok(None);
+        };
+        let store = BlobStore::new(blobs_dir).map_err(|e| e.to_string())?;
+        decode_and_store_image_with_thumb(&raw, &store).map(Some)
+    })
+    .await
+    .map_err(|e| format!("剪贴板图片处理中断: {e}"))??;
+
+    let Some(stored) = decoded else {
+        return Ok(None);
+    };
+
+    let now = now_millis();
+    let card = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let (pile_x, pile_y, z_index, sort_order) = next_pile_slot(&db);
+        let card = DrawerCard {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: "剪贴板图片".to_string(),
+            kind: CardKind::Pin,
+            location: CardLocation::Drawer,
+            workspace_id: None,
+            sort_order,
+            pile_x,
+            pile_y,
+            z_index,
+            rotation: 0.0,
+            scale: 1.0,
+            created_at: now,
+            updated_at: now,
+            is_starred: false,
+            expires_at: None,
+            payload: CardPayload::PinImage {
+                blob_hash: stored.blob_hash,
+                thumbnail_blob_hash: stored.thumbnail_blob_hash,
+                mime: stored.mime_type,
+                width: stored.width,
+                height: stored.height,
+                desktop_rect: None,
+                opacity: 1.0,
+                preview_data_url: None,
+                source_url: None,
+                source_page: None,
+                status: ImageStatus::Ready,
+                error: None,
+            },
+        };
+        db.upsert_card(&card).map_err(|e| e.to_string())?;
+        card
+    };
+
+    let _ = app.emit("sidetray://cards-changed", ());
+    Ok(Some(card))
+}
+
+#[tauri::command]
+async fn start_card_outbound_drag(
+    state: State<'_, AppState>,
+    card_id: String,
+) -> Result<bool, String> {
+    let card = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.get_card(&card_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "找不到该卡片".to_string())?
+    };
+
+    let target_path = match card.payload {
+        CardPayload::DropFile { file_path, .. } => file_path,
+        CardPayload::PinImage { blob_hash, .. } => {
+            let storage = state.storage.lock().map_err(|e| e.to_string())?;
+            storage
+                .blobs
+                .resolve(&blob_hash, "png")
+                .to_string_lossy()
+                .to_string()
+        }
+        CardPayload::Window {
+            thumbnail_hash: Some(h),
+            ..
+        } => {
+            let storage = state.storage.lock().map_err(|e| e.to_string())?;
+            storage
+                .blobs
+                .resolve(&h, "png")
+                .to_string_lossy()
+                .to_string()
+        }
+        _ => return Err("当前卡片类型不支持拖出文件到其他软件".to_string()),
+    };
+
+    if !std::path::Path::new(&target_path).exists() {
+        return Err(format!("找不到目标文件：{target_path}"));
+    }
+
+    // Allow drawer auto-hide / external windows to receive focus naturally during outbound drag
+    // and suppress inbound SysDragImage overlay on our own drawer while dragging out.
+    state.is_dragging_card.store(false, Ordering::SeqCst);
+    state.outbound_drag_active.store(true, Ordering::SeqCst);
+    let outbound_flag = state.outbound_drag_active.clone();
+
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let r = start_outbound_file_drag(vec![target_path]);
+        outbound_flag.store(false, Ordering::SeqCst);
+        r
+    })
+    .await
+    .map_err(|e| {
+        state.outbound_drag_active.store(false, Ordering::SeqCst);
+        format!("原生拖出任务中断: {e}")
+    })?;
+    res
+}
+
+fn handle_universal_ole_drop(app: AppHandle, payload: OleDroppedPayload, from_beacon: bool) {
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let mut toast_msg: Option<String> = None;
+
+        match payload {
+            OleDroppedPayload::Files(paths) => {
+                if let Ok(added) = create_file_link_cards(&app, &state, paths) {
+                    if !added.is_empty() {
+                        toast_msg = Some(format!("已收纳 {} 个文件到抽屉", added.len()));
+                    }
+                }
+            }
+            OleDroppedPayload::ImageBytes {
+                bytes: raw,
+                mime_type: _,
+                source_url,
+                source_page,
+                title,
+            } => {
+                let blobs_dir = state
+                    .storage
+                    .lock()
+                    .ok()
+                    .map(|s| s.paths.blobs_dir.clone());
+                if let Some(dir) = blobs_dir {
+                    if let Ok(store) = BlobStore::new(dir) {
+                        if let Ok(stored) = decode_and_store_image_with_thumb(&raw, &store) {
+                            let host_hint = source_page
+                                .as_deref()
+                                .or(source_url.as_deref())
+                                .map(extract_host_label);
+                            let card_title = title
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty())
+                                .or(host_hint)
+                                .unwrap_or_else(|| "拖入图片".to_string());
+                            let now = now_millis();
+                            if let Ok(db) = state.db.lock() {
+                                let (pile_x, pile_y, z_index, sort_order) = next_pile_slot(&db);
+                                let card = DrawerCard {
+                                    id: uuid::Uuid::new_v4().to_string(),
+                                    title: card_title,
+                                    kind: CardKind::Pin,
+                                    location: CardLocation::Drawer,
+                                    workspace_id: None,
+                                    sort_order,
+                                    pile_x,
+                                    pile_y,
+                                    z_index,
+                                    rotation: 0.0,
+                                    scale: 1.0,
+                                    created_at: now,
+                                    updated_at: now,
+                                    is_starred: false,
+                                    expires_at: None,
+                                    payload: CardPayload::PinImage {
+                                        blob_hash: stored.blob_hash,
+                                        thumbnail_blob_hash: stored.thumbnail_blob_hash,
+                                        mime: stored.mime_type,
+                                        width: stored.width,
+                                        height: stored.height,
+                                        desktop_rect: None,
+                                        opacity: 1.0,
+                                        preview_data_url: None,
+                                        source_url: source_url.filter(|s| !s.trim().is_empty()),
+                                        source_page: source_page.filter(|s| !s.trim().is_empty()),
+                                        status: ImageStatus::Ready,
+                                        error: None,
+                                    },
+                                };
+                                if db.upsert_card(&card).is_ok() {
+                                    toast_msg = Some("已收纳图片到抽屉".to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            OleDroppedPayload::WebImage {
+                image_url,
+                page_url,
+                title,
+            } => {
+                if image_url.starts_with("data:image/") {
+                    let blobs_dir = state
+                        .storage
+                        .lock()
+                        .ok()
+                        .map(|s| s.paths.blobs_dir.clone());
+                    let stored = decode_data_url_bytes(&image_url).and_then(|raw| {
+                        let dir = blobs_dir.ok_or_else(|| "无法访问缓存目录".to_string())?;
+                        let store = BlobStore::new(dir).map_err(|e| e.to_string())?;
+                        decode_and_store_image_with_thumb(&raw, &store)
+                    });
+                    if let Ok(stored) = stored {
+                        let card_title = title
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| "网页图片".to_string());
+                        let now = now_millis();
+                        if let Ok(db) = state.db.lock() {
+                            let (pile_x, pile_y, z_index, sort_order) = next_pile_slot(&db);
+                            let card = DrawerCard {
+                                id: uuid::Uuid::new_v4().to_string(),
+                                title: card_title,
+                                kind: CardKind::Pin,
+                                location: CardLocation::Drawer,
+                                workspace_id: None,
+                                sort_order,
+                                pile_x,
+                                pile_y,
+                                z_index,
+                                rotation: 0.0,
+                                scale: 1.0,
+                                created_at: now,
+                                updated_at: now,
+                                is_starred: false,
+                                expires_at: None,
+                                payload: CardPayload::PinImage {
+                                    blob_hash: stored.blob_hash,
+                                    thumbnail_blob_hash: stored.thumbnail_blob_hash,
+                                    mime: stored.mime_type,
+                                    width: stored.width,
+                                    height: stored.height,
+                                    desktop_rect: None,
+                                    opacity: 1.0,
+                                    preview_data_url: None,
+                                    source_url: None,
+                                    source_page: page_url.filter(|s| !s.trim().is_empty()),
+                                    status: ImageStatus::Ready,
+                                    error: None,
+                                },
+                            };
+                            if db.upsert_card(&card).is_ok() {
+                                toast_msg = Some("已收纳网页图片到抽屉".to_string());
+                            }
+                        }
+                    }
+                } else if let Ok(card) = create_pending_web_image_card(
+                    &app,
+                    &state,
+                    image_url,
+                    page_url,
+                    title,
+                ) {
+                    let _ = card;
+                    toast_msg = Some("已加入图片卡片，后台下载中…".to_string());
+                }
+            }
+            OleDroppedPayload::WebLink { url, title } => {
+                let caller_title = title
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let keep_title = caller_title.is_some();
+                let card_title = caller_title.unwrap_or_else(|| extract_host_label(&url));
+                let now = now_millis();
+                let mut enrich_id: Option<String> = None;
+                if let Ok(db) = state.db.lock() {
+                    let (pile_x, pile_y, z_index, sort_order) = next_pile_slot(&db);
+                    let card = DrawerCard {
+                        id: uuid::Uuid::new_v4().to_string(),
+                        title: card_title,
+                        kind: CardKind::Drop,
+                        location: CardLocation::Drawer,
+                        workspace_id: None,
+                        sort_order,
+                        pile_x,
+                        pile_y,
+                        z_index,
+                        rotation: 0.0,
+                        scale: 1.0,
+                        created_at: now,
+                        updated_at: now,
+                        is_starred: false,
+                        expires_at: None,
+                        payload: CardPayload::DropText {
+                            content: url.clone(),
+                            is_url: true,
+                            icon_hash: None,
+                        },
+                    };
+                    if db.upsert_card(&card).is_ok() {
+                        enrich_id = Some(card.id);
+                        toast_msg = Some("已收纳网页链接到抽屉".to_string());
+                    }
+                }
+                if let Some(cid) = enrich_id {
+                    spawn_web_link_enrichment(app.clone(), cid, url, keep_title);
+                }
+            }
+            OleDroppedPayload::PlainText(text) => {
+                let first_line = text
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .unwrap_or("文字摘录");
+                let card_title = if first_line.chars().count() > 18 {
+                    format!("{}…", first_line.chars().take(18).collect::<String>())
+                } else {
+                    first_line.to_string()
+                };
+                let now = now_millis();
+                if let Ok(db) = state.db.lock() {
+                    let (pile_x, pile_y, z_index, sort_order) = next_pile_slot(&db);
+                    let card = DrawerCard {
+                        id: uuid::Uuid::new_v4().to_string(),
+                        title: card_title,
+                        kind: CardKind::Pin,
+                        location: CardLocation::Drawer,
+                        workspace_id: None,
+                        sort_order,
+                        pile_x,
+                        pile_y,
+                        z_index,
+                        rotation: 0.0,
+                        scale: 1.0,
+                        created_at: now,
+                        updated_at: now,
+                        is_starred: false,
+                        expires_at: None,
+                        payload: CardPayload::PinNote {
+                            content: text,
+                            language: None,
+                            desktop_rect: None,
+                            opacity: 1.0,
+                            drawer_width: None,
+                            drawer_height: None,
+                        },
+                    };
+                    if db.upsert_card(&card).is_ok() {
+                        toast_msg = Some("已收纳文字为便签".to_string());
+                    }
+                }
+            }
+        }
+
+        let _ = app.emit("sidetray://cards-changed", ());
+        if from_beacon {
+            let _ = app.emit("sidetray://beacon-dropped-ok", ());
+        }
+        if let Some(msg) = toast_msg {
+            let _ = app.emit("sidetray://toast", msg);
+        }
+    });
+}
+
+fn next_pile_slot(db: &DrawerDatabase) -> (f64, f64, i64, i64) {
+    let existing = db.list_cards().unwrap_or_default();
+    let max_z = existing.iter().map(|c| c.z_index).max().unwrap_or(1);
+    let count = existing.len() as i64;
+    let pile_x = 34.0 + ((count % 5) as f64) * 26.0;
+    let pile_y = 32.0 + ((count % 6) as f64) * 28.0;
+    (pile_x, pile_y, max_z + 1, count + 1)
+}
+
+fn extract_host_label(url: &str) -> String {
+    let trimmed = url.trim();
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let host = rest.split('/').next().unwrap_or("网页链接");
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    if host.is_empty() {
+        "网页链接".to_string()
+    } else {
+        host.to_string()
+    }
+}
+
+fn decode_data_url_bytes(data_url: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    let (_, b64) = data_url
+        .split_once("base64,")
+        .ok_or_else(|| "不支持的图片数据格式".to_string())?;
+    base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .map_err(|e| format!("图片 base64 解码失败: {e}"))
+}
+
+fn spawn_web_link_enrichment(app: AppHandle, card_id: String, url: String, keep_title: bool) {
+    std::thread::spawn(move || {
+        let Ok(meta) = fetch_page_meta(&url) else {
+            return;
+        };
+
+        let icon_hash = if let Some(icon_url) = meta.icon_url.as_deref() {
+            let blobs_dir = app
+                .state::<AppState>()
+                .storage
+                .lock()
+                .ok()
+                .map(|s| s.paths.blobs_dir.clone());
+            if let Some(dir) = blobs_dir {
+                fetch_url_bytes(icon_url, Some(&url), IMAGE_ACCEPT_HEADER, 512 * 1024)
+                    .ok()
+                    .and_then(|raw| {
+                        let store = BlobStore::new(dir).ok()?;
+                        decode_and_store_image(&raw, &store).ok().map(|(h, _, _)| h)
+                    })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if icon_hash.is_none() && (keep_title || meta.title.is_none()) {
+            return;
+        }
+
+        let state = app.state::<AppState>();
+        let mut updated = false;
+        if let Ok(db) = state.db.lock() {
+            if let Ok(Some(mut card)) = db.get_card(&card_id) {
+                if let CardPayload::DropText {
+                    is_url: true,
+                    icon_hash: ref mut stored_icon,
+                    ..
+                } = card.payload
+                {
+                    if let Some(h) = icon_hash {
+                        *stored_icon = Some(h);
+                        updated = true;
+                    }
+                    if !keep_title {
+                        if let Some(t) = meta.title {
+                            card.title = t;
+                            updated = true;
+                        }
+                    }
+                    if updated {
+                        card.updated_at = now_millis();
+                        let _ = db.upsert_card(&card);
+                    }
+                }
+            }
+        }
+
+        if updated {
+            let _ = app.emit("sidetray://cards-changed", ());
+        }
+    });
+}
+
+#[tauri::command]
+async fn check_missing_file_links(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let candidates: Vec<(String, String)> = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.list_cards()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter_map(|c| match c.payload {
+                CardPayload::DropFile { file_path, .. } => Some((c.id, file_path)),
+                _ => None,
+            })
+            .collect()
+    };
+
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        candidates
+            .into_iter()
+            .filter(|(_, p)| !std::path::Path::new(p).exists())
+            .map(|(id, _)| id)
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("检查失效文件快捷方式中断: {e}"))
+}
+
+#[tauri::command]
+async fn purge_missing_file_links(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let missing = check_missing_file_links(state.clone()).await?;
+    if missing.is_empty() {
+        return Ok(0);
+    }
+
+    let removed = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let mut count = 0usize;
+        for id in &missing {
+            if db.delete_card(id).is_ok() {
+                count += 1;
+            }
+        }
+        count
+    };
+
+    if removed > 0 {
+        let _ = app.emit("sidetray://cards-changed", ());
+    }
+    Ok(removed)
+}
+
+#[tauri::command]
+async fn add_web_link_card(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    title: Option<String>,
+) -> Result<DrawerCard, String> {
+    let clean_url = url.trim().to_string();
+    if !(clean_url.starts_with("http://") || clean_url.starts_with("https://")) {
+        return Err("仅支持收纳 http:// 或 https:// 网页链接".to_string());
+    }
+    let caller_title = title
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let keep_title = caller_title.is_some();
+    let card_title = caller_title.unwrap_or_else(|| extract_host_label(&clean_url));
+
+    let now = now_millis();
+    let card = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let (pile_x, pile_y, z_index, sort_order) = next_pile_slot(&db);
+        let card = DrawerCard {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: card_title,
+            kind: CardKind::Drop,
+            location: CardLocation::Drawer,
+            workspace_id: None,
+            sort_order,
+            pile_x,
+            pile_y,
+            z_index,
+            rotation: 0.0,
+            scale: 1.0,
+            created_at: now,
+            updated_at: now,
+            is_starred: false,
+            expires_at: None,
+            payload: CardPayload::DropText {
+                content: clean_url.clone(),
+                is_url: true,
+                icon_hash: None,
+            },
+        };
+        db.upsert_card(&card).map_err(|e| e.to_string())?;
+        card
+    };
+
+    let _ = app.emit("sidetray://cards-changed", ());
+    spawn_web_link_enrichment(app.clone(), card.id.clone(), clean_url, keep_title);
+    Ok(card)
+}
+
+#[tauri::command]
+async fn add_inline_image_card(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    data_url: String,
+    title: Option<String>,
+    source_url: Option<String>,
+) -> Result<DrawerCard, String> {
+    let blobs_dir = {
+        let storage = state.storage.lock().map_err(|e| e.to_string())?;
+        storage.paths.blobs_dir.clone()
+    };
+
+    let stored = tauri::async_runtime::spawn_blocking(move || {
+        let raw = decode_data_url_bytes(&data_url)?;
+        let store = BlobStore::new(blobs_dir).map_err(|e| e.to_string())?;
+        decode_and_store_image_with_thumb(&raw, &store)
+    })
+    .await
+    .map_err(|e| format!("图片处理任务中断: {e}"))??;
+
+    let card_title = title
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "粘贴图片".to_string());
+    let now = now_millis();
+
+    let card = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let (pile_x, pile_y, z_index, sort_order) = next_pile_slot(&db);
+        let card = DrawerCard {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: card_title,
+            kind: CardKind::Pin,
+            location: CardLocation::Drawer,
+            workspace_id: None,
+            sort_order,
+            pile_x,
+            pile_y,
+            z_index,
+            rotation: 0.0,
+            scale: 1.0,
+            created_at: now,
+            updated_at: now,
+            is_starred: false,
+            expires_at: None,
+            payload: CardPayload::PinImage {
+                blob_hash: stored.blob_hash,
+                thumbnail_blob_hash: stored.thumbnail_blob_hash,
+                mime: stored.mime_type,
+                width: stored.width,
+                height: stored.height,
+                desktop_rect: None,
+                opacity: 1.0,
+                preview_data_url: None,
+                source_url: source_url.filter(|s| !s.trim().is_empty()),
+                source_page: None,
+                status: ImageStatus::Ready,
+                error: None,
+            },
+        };
+        db.upsert_card(&card).map_err(|e| e.to_string())?;
+        card
+    };
+
+    let _ = app.emit("sidetray://cards-changed", ());
+    Ok(card)
+}
+
+fn create_pending_web_image_card(
+    app: &AppHandle,
+    state: &AppState,
+    image_url: String,
+    page_url: Option<String>,
+    title: Option<String>,
+) -> Result<DrawerCard, String> {
+    let clean_img = image_url.trim().to_string();
+    if !(clean_img.starts_with("http://")
+        || clean_img.starts_with("https://")
+        || clean_img.starts_with("//"))
+    {
+        return Err("仅支持 http:// 或 https:// 图片链接".to_string());
+    }
+    let clean_page = page_url
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"));
+
+    let host_label = extract_host_label(clean_page.as_deref().unwrap_or(&clean_img));
+    let card_title = title
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| host_label.clone());
+    let now = now_millis();
+
+    let card = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let (pile_x, pile_y, z_index, sort_order) = next_pile_slot(&db);
+        let card = DrawerCard {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: card_title,
+            kind: CardKind::Pin,
+            location: CardLocation::Drawer,
+            workspace_id: None,
+            sort_order,
+            pile_x,
+            pile_y,
+            z_index,
+            rotation: 0.0,
+            scale: 1.0,
+            created_at: now,
+            updated_at: now,
+            is_starred: false,
+            expires_at: None,
+            payload: CardPayload::PinImage {
+                blob_hash: String::new(),
+                thumbnail_blob_hash: None,
+                mime: String::new(),
+                width: 0,
+                height: 0,
+                desktop_rect: None,
+                opacity: 1.0,
+                preview_data_url: None,
+                source_url: Some(clean_img.clone()),
+                source_page: clean_page.clone(),
+                status: ImageStatus::Pending,
+                error: None,
+            },
+        };
+        db.upsert_card(&card).map_err(|e| e.to_string())?;
+        card
+    };
+
+    let _ = app.emit("sidetray://cards-changed", ());
+    spawn_async_image_download(app.clone(), card.id.clone(), clean_img, clean_page);
+    Ok(card)
+}
+
+fn spawn_async_image_download(
+    app: AppHandle,
+    card_id: String,
+    image_url: String,
+    source_page: Option<String>,
+) {
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut map) = state.image_download_cancels.lock() {
+            if let Some(prev) = map.insert(card_id.clone(), cancel_flag.clone()) {
+                prev.store(true, Ordering::SeqCst);
+            }
+        }
+        // Mark card as Downloading immediately
+        if let Ok(db) = state.db.lock() {
+            if let Ok(Some(mut card)) = db.get_card(&card_id) {
+                if let CardPayload::PinImage {
+                    ref mut status,
+                    ref mut error,
+                    ..
+                } = card.payload
+                {
+                    *status = ImageStatus::Downloading;
+                    *error = None;
+                    card.updated_at = now_millis();
+                    let _ = db.upsert_card(&card);
+                }
+            }
+        };
+    }
+    let _ = app.emit("sidetray://cards-changed", ());
+
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let blobs_dir = state
+            .storage
+            .lock()
+            .ok()
+            .map(|s| s.paths.blobs_dir.clone());
+
+        let outcome = fetch_remote_image_bytes_cancellable(
+            &image_url,
+            source_page.as_deref(),
+            Some(&cancel_flag),
+        )
+        .and_then(|raw| {
+            if cancel_flag.load(Ordering::SeqCst) {
+                return Err("已取消下载".to_string());
+            }
+            let dir = blobs_dir.ok_or_else(|| "无法访问缓存目录".to_string())?;
+            let store = BlobStore::new(dir).map_err(|e| e.to_string())?;
+            decode_and_store_image_with_thumb(&raw, &store)
+        });
+
+        // Clean up cancel registry entry if it still points to our flag
+        if let Ok(mut map) = state.image_download_cancels.lock() {
+            if let Some(existing) = map.get(&card_id) {
+                if Arc::ptr_eq(existing, &cancel_flag) {
+                    map.remove(&card_id);
+                }
+            }
+        }
+
+        // Guard: if this task was cancelled (e.g. card deleted or superseded by retry), abort cleanly
+        if cancel_flag.load(Ordering::SeqCst) {
+            return;
+        }
+
+        let mut changed = false;
+        if let Ok(db) = state.db.lock() {
+            // Re-verify card still exists so an expired task NEVER resurrects a deleted card
+            if let Ok(Some(mut card)) = db.get_card(&card_id) {
+                if let CardPayload::PinImage {
+                    ref mut blob_hash,
+                    ref mut thumbnail_blob_hash,
+                    ref mut mime,
+                    ref mut width,
+                    ref mut height,
+                    ref mut status,
+                    ref mut error,
+                    ..
+                } = card.payload
+                {
+                    match outcome {
+                        Ok(stored) => {
+                            *blob_hash = stored.blob_hash;
+                            *thumbnail_blob_hash = stored.thumbnail_blob_hash;
+                            *mime = stored.mime_type;
+                            *width = stored.width;
+                            *height = stored.height;
+                            *status = ImageStatus::Ready;
+                            *error = None;
+                        }
+                        Err(err_msg) => {
+                            let is_unavail = err_msg.contains("HTTP 401")
+                                || err_msg.contains("HTTP 403")
+                                || err_msg.contains("HTTP 404")
+                                || err_msg.contains("HTTP 410")
+                                || err_msg.contains("非图片内容");
+                            *status = if is_unavail {
+                                ImageStatus::Unavailable
+                            } else {
+                                ImageStatus::Failed
+                            };
+                            *error = Some(err_msg);
+                        }
+                    }
+                    card.updated_at = now_millis();
+                    if db.upsert_card(&card).is_ok() {
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        if changed {
+            let _ = app.emit("sidetray://cards-changed", ());
+        }
+    });
+}
+
+#[tauri::command]
+async fn add_web_image_card(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    image_url: String,
+    page_url: Option<String>,
+    title: Option<String>,
+) -> Result<DrawerCard, String> {
+    let trimmed_img = image_url.trim().to_string();
+    if trimmed_img.starts_with("data:image/") {
+        return add_inline_image_card(app, state, trimmed_img, title, page_url).await;
+    }
+    create_pending_web_image_card(&app, &state, trimmed_img, page_url, title)
+}
+
+#[tauri::command]
+async fn retry_image_card_download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    card_id: String,
+) -> Result<(), String> {
+    let (image_url, source_page) = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let card = db
+            .get_card(&card_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "找不到该图片卡片".to_string())?;
+        match card.payload {
+            CardPayload::PinImage {
+                source_url: Some(url),
+                source_page,
+                ..
+            } if !url.trim().is_empty() => (url, source_page),
+            _ => return Err("该卡片没有可重试的图片链接".to_string()),
+        }
+    };
+
+    spawn_async_image_download(app, card_id, image_url, source_page);
+    Ok(())
+}
+
+#[tauri::command]
+async fn cancel_image_card_download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    card_id: String,
+) -> Result<(), String> {
+    if let Ok(mut cancels) = state.image_download_cancels.lock() {
+        if let Some(flag) = cancels.remove(&card_id) {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+    let mut changed = false;
+    if let Ok(db) = state.db.lock() {
+        if let Ok(Some(mut card)) = db.get_card(&card_id) {
+            if let CardPayload::PinImage {
+                ref blob_hash,
+                ref mut status,
+                ref mut error,
+                ..
+            } = card.payload
+            {
+                if blob_hash.is_empty() {
+                    *status = ImageStatus::Failed;
+                    *error = Some("已取消下载".to_string());
+                    card.updated_at = now_millis();
+                    if db.upsert_card(&card).is_ok() {
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    if changed {
+        let _ = app.emit("sidetray://cards-changed", ());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1860,8 +2849,14 @@ async fn copy_card_image_to_clipboard(
         CardPayload::PinImage {
             blob_hash,
             preview_data_url,
+            status,
             ..
-        } => (Some(blob_hash), preview_data_url),
+        } => {
+            if status != ImageStatus::Ready || blob_hash.is_empty() {
+                return Err("图片尚未加载完成，暂无法复制".to_string());
+            }
+            (Some(blob_hash), preview_data_url)
+        }
         CardPayload::Window {
             thumbnail_hash,
             preview_data_url,
@@ -2000,12 +2995,17 @@ async fn capture_region_commit(
         expires_at: None,
         payload: CardPayload::PinImage {
             blob_hash,
+            thumbnail_blob_hash: None,
             mime: "image/png".to_string(),
             width,
             height,
             desktop_rect,
             opacity: 1.0,
             preview_data_url: None,
+            source_url: None,
+            source_page: None,
+            status: ImageStatus::Ready,
+            error: None,
         },
     };
 
@@ -2041,6 +3041,92 @@ async fn capture_region_commit(
         card,
         preview_data_url: String::new(),
     })
+}
+
+const ONBOARDING_V2_KEY: &str = "onboarding_v2_state";
+
+#[tauri::command]
+fn get_onboarding_state(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    Ok(db.get_setting(ONBOARDING_V2_KEY))
+}
+
+#[tauri::command]
+fn set_onboarding_state(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    state_json: String,
+) -> Result<(), String> {
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.set_setting(ONBOARDING_V2_KEY, &state_json)
+            .map_err(|e| e.to_string())?;
+    }
+    let _ = app.emit("sidetray://onboarding-changed", state_json);
+    Ok(())
+}
+
+#[tauri::command]
+fn reset_onboarding_state(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.set_setting(ONBOARDING_V2_KEY, "")
+            .map_err(|e| e.to_string())?;
+    }
+    let _ = app.emit("sidetray://onboarding-changed", String::new());
+    Ok(())
+}
+
+pub(crate) fn refresh_universal_drop_targets(app: &AppHandle) {
+    // 1. `stash-beacon`: always-visible transparent native overlay on top of WebView2 so every
+    //    OLE drag (local files, Chrome/Edge FileContents images, CF_HTML, URLs) hits our own
+    //    in-process HWND first and never gets blocked by out-of-process msedgewebview2.exe.
+    // 2. `drawer`: hidden by default so normal card clicks & HTML5 web drag-and-drop work
+    //    natively; dynamically shown only while Windows Shell `SysDragImage` is dragging local files.
+    for (label, is_beacon, visible_by_default) in [
+        ("drawer", false, false),
+        ("stash-beacon", true, true),
+    ] {
+        if let Some(win) = app.get_webview_window(label) {
+            if let Ok(raw) = win.hwnd() {
+                let h_hover = app.clone();
+                let h_drop = app.clone();
+                let _ = ensure_native_drop_overlay(
+                    raw.0 as isize,
+                    visible_by_default,
+                    move |hovered| {
+                        let ev = if is_beacon {
+                            "sidetray://beacon-native-hover"
+                        } else {
+                            "sidetray://drawer-native-hover"
+                        };
+                        let _ = h_hover.emit(ev, hovered);
+                    },
+                    move |payload| {
+                        handle_universal_ole_drop(h_drop.clone(), payload, is_beacon);
+                    },
+                );
+            }
+        }
+    }
+}
+
+pub(crate) fn set_drawer_file_drop_overlay(app: &AppHandle, visible: bool) {
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = h.get_webview_window("drawer") {
+            if let Ok(raw) = win.hwnd() {
+                set_native_drop_overlay_visible(raw.0 as isize, visible);
+            }
+        }
+    });
+}
+
+pub(crate) fn schedule_drop_target_refresh(app: &AppHandle) {
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        refresh_universal_drop_targets(&h);
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -2396,6 +3482,63 @@ pub fn run() {
                 });
             }
 
+            // Auto-open drawer once on first launch / upgrade from old version when Stage 1 onboarding is unfinished
+            let should_auto_open_onboarding = state
+                .db
+                .lock()
+                .ok()
+                .map(|db| match db.get_setting(ONBOARDING_V2_KEY) {
+                    None => true,
+                    Some(raw) if raw.trim().is_empty() => true,
+                    Some(raw) => serde_json::from_str::<serde_json::Value>(&raw)
+                        .map(|v| {
+                            let skipped = v
+                                .get("stage1_skipped")
+                                .and_then(|b| b.as_bool())
+                                .unwrap_or(false);
+                            let step = v
+                                .get("stage1_step")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("welcome");
+                            !skipped && step != "done"
+                        })
+                        .unwrap_or(true),
+                })
+                .unwrap_or(false);
+
+            if should_auto_open_onboarding {
+                let h_onboard = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(650));
+                    let st = h_onboard.state::<AppState>();
+                    if !st.is_open.swap(true, Ordering::SeqCst) {
+                        let cur_side = st.side.lock().map(|s| *s).unwrap_or(EdgeSide::Right);
+                        let cur_ratio = st
+                            .width_ratio
+                            .lock()
+                            .map(|r| *r)
+                            .unwrap_or(MIN_DRAWER_RATIO);
+                        slide_drawer_window(&h_onboard, cur_side, cur_ratio, true, false);
+                        let _ = h_onboard.emit("sidetray://drawer-visibility", true);
+                    }
+                });
+            }
+
+            // Attach universal native Windows OLE IDropTarget across the entire in-process
+            // WebView2 HWND tree for both `drawer` and `stash-beacon`, and periodically refresh
+            // in case WebView2 dynamically recreates child HWNDs (cheap & idempotent via registry).
+            let h_ole = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(650));
+                schedule_drop_target_refresh(&h_ole);
+                std::thread::sleep(std::time::Duration::from_millis(1850));
+                schedule_drop_target_refresh(&h_ole);
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    schedule_drop_target_refresh(&h_ole);
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2415,7 +3558,17 @@ pub fn run() {
             add_file_links,
             pick_and_add_file_links,
             paste_clipboard_files,
+            paste_clipboard_image,
+            start_card_outbound_drag,
             open_file_link,
+            open_web_url,
+            add_web_link_card,
+            add_inline_image_card,
+            add_web_image_card,
+            retry_image_card_download,
+            cancel_image_card_download,
+            check_missing_file_links,
+            purge_missing_file_links,
             reveal_file_link,
             export_note_file,
             reorder_cards,
@@ -2437,6 +3590,9 @@ pub fn run() {
             set_auto_start,
             get_auto_open_on_stash,
             set_auto_open_on_stash,
+            get_onboarding_state,
+            set_onboarding_state,
+            reset_onboarding_state,
             sync_sticker_hit_rects,
             set_sticker_click_through,
             copy_card_image_to_clipboard,

@@ -565,6 +565,7 @@ pub fn show_stash_beacon(
     mon: MonitorRect,
     anchor_y: i32,
     target_kind: &'static str,
+    flush_to_edge: bool,
 ) -> Option<BeaconRect> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
@@ -599,9 +600,14 @@ pub fn show_stash_beacon(
     let scale = win.scale_factor().unwrap_or(1.0).clamp(1.0, 3.0);
     let beacon_w = (132.0 * scale).round() as i32;
     let beacon_h = (184.0 * scale).round() as i32;
-    // Keep a safe 26 DIP inset from the physical monitor edge so dropping on the beacon
-    // never triggers Windows Aero Snap half-screen docking.
-    let edge_inset = (26.0 * scale).round() as i32;
+    // Keep a safe 26 DIP inset for window/sticker drags (avoids Windows Aero Snap),
+    // but flush to the screen edge (0 inset) for web/file drags so the beacon appears
+    // directly under the cursor at the edge.
+    let edge_inset = if flush_to_edge {
+        0
+    } else {
+        (26.0 * scale).round() as i32
+    };
 
     let x = match side {
         EdgeSide::Right => mon.right - edge_inset - beacon_w,
@@ -648,6 +654,7 @@ pub fn show_stash_beacon(
     _mon: MonitorRect,
     _anchor_y: i32,
     _target_kind: &'static str,
+    _flush_to_edge: bool,
 ) -> Option<BeaconRect> {
     None
 }
@@ -712,6 +719,7 @@ enum DraggedTarget {
     ThirdPartyWindow(isize),
     OwnSticker(String),
     FileDrag,
+    WebDrag,
 }
 
 #[cfg(target_os = "windows")]
@@ -721,6 +729,7 @@ impl DraggedTarget {
             DraggedTarget::ThirdPartyWindow(_) => "window",
             DraggedTarget::OwnSticker(_) => "sticker",
             DraggedTarget::FileDrag => "file",
+            DraggedTarget::WebDrag => "web",
         }
     }
 }
@@ -935,6 +944,70 @@ fn detect_dragged_target(
     }
 }
 
+/// Detects dragging web images / links / text from a browser (or non-Explorer app) to the
+/// docked outer screen edge (within 28px of the outer edge, started > 64px inside).
+/// Never triggers on Explorer/desktop marquee selection or in-app dragging away from the edge.
+#[cfg(target_os = "windows")]
+fn detect_edge_web_drag(
+    pt: (i32, i32),
+    drag_start_pt: Option<(i32, i32)>,
+    side: EdgeSide,
+    all_monitors: &[MonitorRect],
+) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
+    };
+
+    let Some((sx, sy)) = drag_start_pt else {
+        return false;
+    };
+    if (pt.0 - sx).abs().max((pt.1 - sy).abs()) < 48 {
+        return false;
+    }
+
+    let Some(&mon) = all_monitors.iter().find(|m| m.contains(pt.0, pt.1)) else {
+        return false;
+    };
+    if !has_exposed_outer_edge(mon, side, all_monitors, Some(pt.1)) {
+        return false;
+    }
+
+    let near_outer_edge = match side {
+        EdgeSide::Right => pt.0 >= mon.right - 40 && sx < mon.right - 64,
+        EdgeSide::Left => pt.0 <= mon.left + 40 && sx > mon.left + 64,
+    };
+    if !near_outer_edge {
+        return false;
+    }
+
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_invalid() {
+            return false;
+        }
+        let mut fg_pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+        if fg_pid == std::process::id() {
+            return false;
+        }
+        let mut class_buf = [0u16; 128];
+        let class_len = GetClassNameW(fg, &mut class_buf);
+        let fg_class = String::from_utf16_lossy(&class_buf[..class_len as usize]);
+        // Exclude desktop, taskbar, and Explorer (handled strictly by SysDragImage above)
+        !matches!(
+            fg_class.as_str(),
+            "Progman"
+                | "WorkerW"
+                | "CabinetWClass"
+                | "ExploreWClass"
+                | "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "NotifyIconOverflowWindow"
+                | "Windows.UI.Core.CoreWindow"
+        )
+    }
+}
+
 /// Background zero-hook multi-monitor double-bump + 1/16 edge-peek drag detector (~16ms polling).
 /// Dynamically detects true outer screen boundaries across any display arrangement
 /// (1-2, 2-1, 1/2, 2/1, 1-2-3, 3-2-1, mixed DPI) and never triggers on inner seams.
@@ -998,6 +1071,7 @@ impl EdgeBumpController {
             let mut beacon_rect: Option<BeaconRect> = None;
             let mut beacon_hovered = false;
             let mut file_drop_hide_deadline: Option<Instant> = None;
+            let mut drawer_file_overlay_shown = false;
             let mut dragged_target: Option<DraggedTarget> = None;
             let mut drag_start_pt: Option<(i32, i32)> = None;
             let mut fg_start_rect: Option<(isize, i32, i32, i32, i32)> = None;
@@ -1089,6 +1163,10 @@ impl EdgeBumpController {
                 prev_x = Some(pt.x);
 
                 if !currently_open {
+                    if drawer_file_overlay_shown {
+                        drawer_file_overlay_shown = false;
+                        crate::set_drawer_file_drop_overlay(&app, false);
+                    }
                     let left_down =
                         (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
                     let just_pressed = left_down && !prev_left_down;
@@ -1170,12 +1248,14 @@ impl EdgeBumpController {
                                             cb(&h, EdgeDropAction::UnpinSticker(card_id));
                                         });
                                     }
-                                    Some(DraggedTarget::FileDrag) | None => {
-                                        // Give the beacon WebView's native OLE onDragDropEvent("drop")
-                                        // a brief window to receive dropped file paths & flash feedback,
+                                    Some(DraggedTarget::FileDrag)
+                                    | Some(DraggedTarget::WebDrag)
+                                    | None => {
+                                        // Give the beacon WebView's native OLE / HTML5 drop event
+                                        // a brief window to receive dropped items & flash feedback,
                                         // then forcibly hide on deadline in the main poll loop.
                                         file_drop_hide_deadline =
-                                            Some(Instant::now() + Duration::from_millis(360));
+                                            Some(Instant::now() + Duration::from_millis(380));
                                     }
                                 }
                             } else {
@@ -1208,7 +1288,7 @@ impl EdgeBumpController {
                         }
                     }
 
-                    // --- B. Detect drag of window / sticker / desktop or explorer file -> show beacon ---
+                    // --- B. Detect drag of window / sticker / file / edge web content -> show beacon ---
                     if left_down {
                         let detected = detect_dragged_target(
                             &app,
@@ -1216,7 +1296,15 @@ impl EdgeBumpController {
                             drag_start_pt,
                             fg_start_rect,
                             fg_prev_rect,
-                        );
+                        )
+                        .or_else(|| {
+                            if detect_edge_web_drag((pt.x, pt.y), drag_start_pt, cur_side, &all_monitors)
+                            {
+                                Some(DraggedTarget::WebDrag)
+                            } else {
+                                None
+                            }
+                        });
                         fg_prev_rect = query_foreground_window_rect();
 
                         if let Some(target) = detected {
@@ -1235,9 +1323,19 @@ impl EdgeBumpController {
                                     *slot = Some(target_mon);
                                 }
                                 let kind_str = target.kind_str();
-                                if let Some(rect) =
-                                    show_stash_beacon(&app, cur_side, target_mon, pt.y, kind_str)
-                                {
+                                let flush_to_edge = matches!(
+                                    target,
+                                    DraggedTarget::WebDrag | DraggedTarget::FileDrag
+                                );
+                                if let Some(rect) = show_stash_beacon(
+                                    &app,
+                                    cur_side,
+                                    target_mon,
+                                    pt.y,
+                                    kind_str,
+                                    flush_to_edge,
+                                ) {
+                                    crate::schedule_drop_target_refresh(&app);
                                     beacon_rect = Some(rect);
                                     beacon_hovered = rect.contains_padded(pt.x, pt.y, 12);
                                     dragged_target = Some(target);
@@ -1324,6 +1422,19 @@ impl EdgeBumpController {
                         beacon_hovered = false;
                         file_drop_hide_deadline = None;
                         hide_stash_beacon(&app, cur_side);
+                    }
+                    // When the drawer is open and Windows Shell is dragging local files
+                    // (SysDragImage), temporarily raise the transparent native CF_HDROP overlay
+                    // so dropped local files receive full absolute paths without interfering with
+                    // HTML5 web-image/link drops or normal card clicks.
+                    let want_file_overlay = is_shell_file_drag_active()
+                        && !app
+                            .state::<crate::AppState>()
+                            .outbound_drag_active
+                            .load(Ordering::SeqCst);
+                    if want_file_overlay != drawer_file_overlay_shown {
+                        drawer_file_overlay_shown = want_file_overlay;
+                        crate::set_drawer_file_drop_overlay(&app, want_file_overlay);
                     }
                     prev_left_down = false;
                     dragged_target = None;

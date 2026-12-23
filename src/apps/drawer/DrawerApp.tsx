@@ -6,6 +6,7 @@ import {
   AppWindow,
   BellOff,
   BellRing,
+  BookOpen,
   CalendarDays,
   FilePlus2,
   FileText,
@@ -22,6 +23,7 @@ import {
   Power,
   RotateCcw,
   Settings,
+  Sparkles,
   StickyNote,
   X,
 } from "lucide-react";
@@ -29,6 +31,8 @@ import { useDrawerStore } from "@/store/useDrawerStore";
 import {
   DEFAULT_SHORTCUTS,
   ipcAddFileLinks,
+  ipcCancelImageDownload,
+  ipcCheckMissingFileLinks,
   ipcCloseDrawer,
   ipcCommitDrawerWidth,
   ipcCopyCardImageToClipboard,
@@ -39,12 +43,16 @@ import {
   ipcGetRuntimeInfo,
   ipcGetShortcuts,
   ipcOpenFileLink,
+  ipcOpenWebUrl,
   ipcPasteClipboardFiles,
+  ipcPasteClipboardImage,
   ipcPickAndAddFileLinks,
   ipcPickAndMigrateDataDir,
+  ipcPurgeMissingFileLinks,
   ipcResetDataDir,
   ipcResetShortcuts,
   ipcResizeDrawerByCursor,
+  ipcRetryImageDownload,
   ipcRevealFileLink,
   ipcSetAutoOpenOnStash,
   ipcSetAutoStart,
@@ -53,6 +61,7 @@ import {
   ipcSetDockSide,
   ipcSetManualSilent,
   ipcSetShortcutsPaused,
+  ipcStartCardOutboundDrag,
   ipcToggleExeEcoExempt,
   ipcTrimWindowWorkingSet,
   ipcUpdateShortcuts,
@@ -62,6 +71,12 @@ import {
   type ShortcutConfig,
 } from "@/lib/ipc";
 import { appendTaskLine } from "@/lib/noteTasks";
+import {
+  ingestAdaptedItem,
+  sniffDataTransfer,
+  sniffDataTransferSnapshot,
+  snapshotDataTransfer,
+} from "@/lib/itemAdapter";
 import type { DrawerCard, DrawerFilter, EdgeSide } from "@/types/card";
 import { ElasticOrb } from "./ElasticOrb";
 import {
@@ -73,6 +88,17 @@ import {
   type DateFilterMode,
 } from "./DateHeatmapPopover";
 import { PileCard } from "./PileCard";
+import { HelpCenterModal, OnboardingChecklistPill } from "./HelpCenterModal";
+import { OnboardingOverlay } from "./OnboardingOverlay";
+import { CURRENT_HOTSPOTS } from "@/lib/helpRegistry";
+import {
+  DEFAULT_ONBOARDING_STATE,
+  loadOnboardingState,
+  parseOnboardingState,
+  saveOnboardingState,
+  type OnboardingState,
+  type Stage1Step,
+} from "@/lib/onboarding";
 
 const FILTER_OPTIONS: Array<{
   key: DrawerFilter;
@@ -197,6 +223,18 @@ export function DrawerApp() {
   const [isFloorSwiping, setIsFloorSwiping] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [helpTab, setHelpTab] = useState<"features" | "shortcuts" | "checklist">("features");
+  const [onboarding, setOnboarding] = useState<OnboardingState>(DEFAULT_ONBOARDING_STATE);
+  const [onboardingReady, setOnboardingReady] = useState(false);
+  const [waitingForReopen, setWaitingForReopen] = useState(false);
+  const [stage2Banner, setStage2Banner] = useState<string | null>(null);
+  const stage2BannerTimerRef = useRef<number | null>(null);
+  const onboardingRef = useRef<OnboardingState>(onboarding);
+  onboardingRef.current = onboarding;
+  const waitingForReopenRef = useRef(false);
+  waitingForReopenRef.current = waitingForReopen;
+  const knownCardIdsRef = useRef<Set<string> | null>(null);
   const [dataRoot, setDataRoot] = useState("");
   const [migratingData, setMigratingData] = useState(false);
   const [storageFeedback, setStorageFeedback] = useState<{
@@ -211,6 +249,8 @@ export function DrawerApp() {
   const [autoStartEnabled, setAutoStartEnabled] = useState(false);
   const [autoStartBusy, setAutoStartBusy] = useState(false);
   const [autoOpenOnStash, setAutoOpenOnStash] = useState(false);
+  const [missingFileIds, setMissingFileIds] = useState<Set<string>>(() => new Set());
+  const missingTimerRef = useRef<number | null>(null);
   const [recordingKey, setRecordingKey] = useState<ShortcutActionKey | null>(
     null,
   );
@@ -235,8 +275,242 @@ export function DrawerApp() {
     triggered: boolean;
   } | null>(null);
 
+  const showStage2Banner = useCallback((msg: string, ms = 3800) => {
+    setStage2Banner(msg);
+    if (stage2BannerTimerRef.current !== null) {
+      window.clearTimeout(stage2BannerTimerRef.current);
+    }
+    stage2BannerTimerRef.current = window.setTimeout(() => {
+      stage2BannerTimerRef.current = null;
+      setStage2Banner(null);
+    }, ms);
+  }, []);
+
+  const updateOnboarding = useCallback(
+    (updater: (prev: OnboardingState) => OnboardingState) => {
+      setOnboarding((prev) => {
+        const next = updater(prev);
+        onboardingRef.current = next;
+        void saveOnboardingState(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  // Load persisted onboarding state & listen for cross-window updates (e.g. capture overlay)
+  useEffect(() => {
+    let mounted = true;
+    void loadOnboardingState().then((loaded) => {
+      if (!mounted) return;
+      onboardingRef.current = loaded;
+      setOnboarding(loaded);
+      setOnboardingReady(true);
+    });
+
+    let unlistenOnboard: (() => void) | null = null;
+    let unlistenVis: (() => void) | null = null;
+
+    void onTauriEvent<string>("sidetray://onboarding-changed", (raw) => {
+      const parsed = parseOnboardingState(raw);
+      onboardingRef.current = parsed;
+      setOnboarding(parsed);
+    }).then((fn) => {
+      unlistenOnboard = fn;
+    });
+
+    void onTauriEvent<boolean>("sidetray://drawer-visibility", (visible) => {
+      if (!visible) return;
+      const cur = onboardingRef.current;
+      if (
+        !cur.stage1_skipped &&
+        cur.stage1_step === "open_drawer" &&
+        waitingForReopenRef.current
+      ) {
+        setWaitingForReopen(false);
+        updateOnboarding((prev) => ({
+          ...prev,
+          stage1_step: "drop_item",
+          tasks_done: { ...prev.tasks_done, opened_drawer: true },
+        }));
+      } else if (!cur.tasks_done.opened_drawer) {
+        updateOnboarding((prev) => ({
+          ...prev,
+          tasks_done: { ...prev.tasks_done, opened_drawer: true },
+        }));
+      }
+    }).then((fn) => {
+      unlistenVis = fn;
+    });
+
+    return () => {
+      mounted = false;
+      unlistenOnboard?.();
+      unlistenVis?.();
+      if (stage2BannerTimerRef.current !== null) {
+        window.clearTimeout(stage2BannerTimerRef.current);
+      }
+    };
+  }, [updateOnboarding]);
+
+  // Stage 1 interactive drop detection & Stage 2 contextual on-demand hints
+  useEffect(() => {
+    if (!onboardingReady) return;
+    if (knownCardIdsRef.current === null) {
+      knownCardIdsRef.current = new Set(cards.map((c) => c.id));
+      return;
+    }
+
+    const prevIds = knownCardIdsRef.current;
+    const added = cards.filter((c) => !prevIds.has(c.id));
+    knownCardIdsRef.current = new Set(cards.map((c) => c.id));
+    if (added.length === 0) return;
+
+    const cur = onboardingRef.current;
+    const addedFileOrImg = added.some(
+      (c) => c.payload.type === "drop_file" || c.payload.type === "pin_image",
+    );
+    const addedWindow = added.some((c) => c.payload.type === "window");
+    const addedWebImage = added.some(
+      (c) =>
+        c.payload.type === "pin_image" &&
+        Boolean(c.payload.source_url || c.payload.source_page),
+    );
+
+    if (addedFileOrImg && !cur.stage1_skipped && cur.stage1_step === "drop_item") {
+      updateOnboarding((prev) => ({
+        ...prev,
+        stage1_step: "complete",
+        tasks_done: {
+          ...prev.tasks_done,
+          dropped_item: true,
+          dragged_web_image: prev.tasks_done.dragged_web_image || addedWebImage,
+        },
+      }));
+      return;
+    }
+
+    if (addedWindow && !cur.tips_seen.window_stash_anim) {
+      showStage2Banner("窗口已收纳！将卡片拖出抽屉边缘或双击即可原位重放", 3800);
+      updateOnboarding((prev) => ({
+        ...prev,
+        tips_seen: { ...prev.tips_seen, window_stash_anim: true },
+        tasks_done: { ...prev.tasks_done, stashed_window: true },
+      }));
+    } else if (addedWindow && !cur.tasks_done.stashed_window) {
+      updateOnboarding((prev) => ({
+        ...prev,
+        tasks_done: { ...prev.tasks_done, stashed_window: true },
+      }));
+    }
+
+    if (addedWebImage && !cur.tips_seen.web_image_hint) {
+      showStage2Banner(
+        "已识别网页图片！支持直接拖入图片/SVG 或 Ctrl+V 粘贴，双击按原比例贴到桌面",
+        4200,
+      );
+      updateOnboarding((prev) => ({
+        ...prev,
+        tips_seen: { ...prev.tips_seen, web_image_hint: true },
+        tasks_done: {
+          ...prev.tasks_done,
+          dropped_item: true,
+          dragged_web_image: true,
+        },
+      }));
+    } else if (addedFileOrImg && !cur.tasks_done.dropped_item) {
+      updateOnboarding((prev) => ({
+        ...prev,
+        tasks_done: { ...prev.tasks_done, dropped_item: true },
+      }));
+    }
+  }, [cards, onboardingReady, showStage2Banner, updateOnboarding]);
+
+  const handleStartReopenPractice = useCallback(() => {
+    setWaitingForReopen(true);
+    void ipcCloseDrawer();
+  }, []);
+
+  const handleAdvanceOnboarding = useCallback(
+    (next: Stage1Step) => {
+      setWaitingForReopen(false);
+      updateOnboarding((prev) => ({
+        ...prev,
+        stage1_step: next,
+        tasks_done:
+          next === "drop_item"
+            ? { ...prev.tasks_done, opened_drawer: true }
+            : prev.tasks_done,
+      }));
+    },
+    [updateOnboarding],
+  );
+
+  const handleSkipOnboarding = useCallback(() => {
+    setWaitingForReopen(false);
+    updateOnboarding((prev) => ({
+      ...prev,
+      stage1_skipped: true,
+      stage1_step: "done",
+    }));
+  }, [updateOnboarding]);
+
+  const handleFinishOnboarding = useCallback(() => {
+    setWaitingForReopen(false);
+    updateOnboarding((prev) => ({
+      ...prev,
+      stage1_skipped: false,
+      stage1_step: "done",
+    }));
+  }, [updateOnboarding]);
+
+  const handleReplayOnboarding = useCallback(() => {
+    setSettingsOpen(false);
+    setHelpOpen(false);
+    setWaitingForReopen(false);
+    updateOnboarding((prev) => ({
+      ...prev,
+      stage1_skipped: false,
+      stage1_step: "welcome",
+    }));
+  }, [updateOnboarding]);
+
+  const handleOpenSettings = useCallback(() => {
+    const unseen = CURRENT_HOTSPOTS.filter(
+      (h) => !onboardingRef.current.hotspots_seen.includes(h.id),
+    );
+    if (unseen.length > 0) {
+      updateOnboarding((prev) => ({
+        ...prev,
+        hotspots_seen: Array.from(
+          new Set([...prev.hotspots_seen, ...unseen.map((h) => h.id)]),
+        ),
+      }));
+    }
+    setSettingsOpen(true);
+  }, [updateOnboarding]);
+
+  const hasUnseenSettingsHotspot =
+    onboardingReady &&
+    CURRENT_HOTSPOTS.some(
+      (h) => h.target === "settings" && !onboarding.hotspots_seen.includes(h.id),
+    );
+
+  const refreshMissing = useCallback(() => {
+    if (missingTimerRef.current !== null) {
+      window.clearTimeout(missingTimerRef.current);
+    }
+    missingTimerRef.current = window.setTimeout(() => {
+      missingTimerRef.current = null;
+      void ipcCheckMissingFileLinks().then((ids) => {
+        setMissingFileIds(new Set(ids));
+      });
+    }, 400);
+  }, []);
+
   useEffect(() => {
     void hydrateFromBackend();
+    refreshMissing();
     void ipcGetRuntimeInfo().then((info) => {
       setSide(info.side);
       setDataRoot(info.data_root);
@@ -274,9 +548,18 @@ export function DrawerApp() {
       }),
       onTauriEvent<void>("sidetray://cards-changed", () => {
         void hydrateFromBackend();
+        refreshMissing();
+      }),
+      onTauriEvent<boolean>("sidetray://drawer-visibility", (visible) => {
+        if (visible) {
+          refreshMissing();
+        }
       }),
       onTauriEvent<boolean>("sidetray://drawer-peek", (peeking) => {
         setIsPeeking(peeking);
+      }),
+      onTauriEvent<boolean>("sidetray://drawer-native-hover", (hovered) => {
+        setIsDragOver(hovered);
       }),
     ]).then((fns) => {
       unlisteners = fns;
@@ -313,13 +596,7 @@ export function DrawerApp() {
       const tag = (document.activeElement?.tagName ?? "").toLowerCase();
       if (tag === "input" || tag === "textarea") return;
 
-      if (key === "v") {
-        void ipcPasteClipboardFiles().then((added) => {
-          if (added.length > 0) {
-            void hydrateFromBackend();
-          }
-        });
-      } else if (key === "c") {
+      if (key === "c") {
         const selectedText = window.getSelection()?.toString() ?? "";
         if (selectedText.length > 0) return;
 
@@ -357,6 +634,10 @@ export function DrawerApp() {
 
     return () => {
       window.clearInterval(midnightTimer);
+      if (missingTimerRef.current !== null) {
+        window.clearTimeout(missingTimerRef.current);
+        missingTimerRef.current = null;
+      }
       unlisteners.forEach((fn) => fn());
       unlistenDrop?.();
       window.removeEventListener("keydown", handleClipboardKey);
@@ -364,7 +645,13 @@ export function DrawerApp() {
         window.clearTimeout(copyToastTimerRef.current);
       }
     };
-  }, [hydrateFromBackend, receiveStashedCard, setSide, setSilent]);
+  }, [
+    hydrateFromBackend,
+    receiveStashedCard,
+    refreshMissing,
+    setSide,
+    setSilent,
+  ]);
 
   // Record custom global shortcut when user clicks a shortcut button in Settings
   useEffect(() => {
@@ -519,6 +806,17 @@ export function DrawerApp() {
     }
   };
 
+  const handlePurgeMissingFiles = async () => {
+    try {
+      const removed = await ipcPurgeMissingFileLinks();
+      showCopyToast(`已清理 ${removed} 个失效快捷方式`);
+      await hydrateFromBackend();
+      refreshMissing();
+    } catch (err) {
+      showCopyToast(String(err));
+    }
+  };
+
   const handleToggleAutoOpenOnStash = async () => {
     try {
       const updated = await ipcSetAutoOpenOnStash(!autoOpenOnStash);
@@ -661,7 +959,10 @@ export function DrawerApp() {
     (card: DrawerCard) => {
       if (card.kind === "window") {
         void restoreWindow(card.id);
-      } else {
+      } else if (
+        card.payload.type === "pin_note" ||
+        card.payload.type === "pin_image"
+      ) {
         togglePinToDesktop(card.id);
       }
     },
@@ -676,18 +977,18 @@ export function DrawerApp() {
     [],
   );
 
-  const handleCopyCardImage = useCallback((cardId: string) => {
-    void ipcCopyCardImageToClipboard(cardId).then(() => {
-      setCopyToast("已复制图片到剪贴板");
-      if (copyToastTimerRef.current !== null) {
-        window.clearTimeout(copyToastTimerRef.current);
-      }
-      copyToastTimerRef.current = window.setTimeout(() => {
-        copyToastTimerRef.current = null;
-        setCopyToast(null);
-      }, 1500);
-    });
-  }, []);
+  const handleCopyCardImage = useCallback(
+    (cardId: string) => {
+      void ipcCopyCardImageToClipboard(cardId)
+        .then(() => {
+          showCopyToast("已复制图片到剪贴板");
+        })
+        .catch((err) => {
+          showCopyToast(String(err));
+        });
+    },
+    [showCopyToast],
+  );
 
   const handleCardDragStateChange = useCallback(
     (dragging: boolean, edge: boolean) => {
@@ -705,9 +1006,98 @@ export function DrawerApp() {
     hoveredCardIdRef.current = id;
   }, []);
 
+  // Universal Ctrl+V paste into drawer:
+  // 1) Native Windows clipboard PNG/CF_DIB image (guarantees WeChat/browser copied images stay real images)
+  // 2) HTML5 DataTransfer (web images / URLs / text snippets)
+  // 3) Native Explorer CF_HDROP copied local files
+  useEffect(() => {
+    const onPaste = async (e: ClipboardEvent) => {
+      const active = document.activeElement as HTMLElement | null;
+      const tag = active?.tagName.toLowerCase();
+      if (tag === "input" || tag === "textarea" || active?.isContentEditable) {
+        return;
+      }
+
+      // Snapshot clipboardData synchronously BEFORE any await (Chromium clears it after event turn)
+      const clipSnap = snapshotDataTransfer(e.clipboardData);
+
+      // 1. Always check native Windows clipboard bitmap/PNG first so copied images never degrade to URL cards
+      try {
+        const nativeImg = await ipcPasteClipboardImage();
+        if (nativeImg) {
+          showCopyToast("已粘贴图片到抽屉");
+          void hydrateFromBackend();
+          return;
+        }
+      } catch {
+        // Fall through to HTML5 / file paste
+      }
+
+      const adapted = await sniffDataTransferSnapshot(clipSnap);
+      if (adapted) {
+        try {
+          const msg = await ingestAdaptedItem(adapted, (title, content) =>
+            addQuickNote(title, content),
+          );
+          showCopyToast(msg);
+          void hydrateFromBackend();
+        } catch (err) {
+          showCopyToast(String(err));
+        }
+        return;
+      }
+
+      const added = await ipcPasteClipboardFiles();
+      if (added.length > 0) {
+        showCopyToast(`已粘贴 ${added.length} 个文件到抽屉`);
+        void hydrateFromBackend();
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [addQuickNote, hydrateFromBackend, showCopyToast]);
+
+  const handleOutboundDrag = useCallback(
+    (card: DrawerCard) => {
+      void ipcStartCardOutboundDrag(card.id)
+        .then((dropped) => {
+          if (dropped) {
+            showCopyToast("已拖出到外部应用");
+          }
+        })
+        .catch((err) => showCopyToast(String(err)));
+    },
+    [showCopyToast],
+  );
+
   const handleOpenFile = useCallback((path: string) => {
     void ipcOpenFileLink(path);
   }, []);
+
+  const handleOpenUrl = useCallback(
+    (url: string) => {
+      void ipcOpenWebUrl(url).catch((err) => showCopyToast(String(err)));
+    },
+    [showCopyToast],
+  );
+
+  const handleRetryImageDownload = useCallback(
+    (cardId: string) => {
+      void ipcRetryImageDownload(cardId).catch((err) =>
+        showCopyToast(String(err)),
+      );
+    },
+    [showCopyToast],
+  );
+
+  const handleCancelImageDownload = useCallback(
+    (cardId: string) => {
+      void ipcCancelImageDownload(cardId).catch((err) =>
+        showCopyToast(String(err)),
+      );
+    },
+    [showCopyToast],
+  );
 
   const handleRevealFile = useCallback((path: string) => {
     void ipcRevealFileLink(path);
@@ -827,11 +1217,26 @@ export function DrawerApp() {
         onDrop={(e) => {
           e.preventDefault();
           setIsDragOver(false);
-          const dropped = Array.from(e.dataTransfer.files).map((f) => ({
-            name: f.name,
-            path: f.name,
-          }));
-          if (dropped.length > 0) addDroppedFiles(dropped);
+          void (async () => {
+            const adapted = await sniffDataTransfer(e.dataTransfer);
+            if (adapted) {
+              try {
+                const msg = await ingestAdaptedItem(adapted, (title, content) =>
+                  addQuickNote(title, content),
+                );
+                showCopyToast(msg);
+                void hydrateFromBackend();
+              } catch (err) {
+                showCopyToast(String(err));
+              }
+              return;
+            }
+            const dropped = Array.from(e.dataTransfer.files).map((f) => ({
+              name: f.name,
+              path: f.name,
+            }));
+            if (dropped.length > 0) addDroppedFiles(dropped);
+          })();
         }}
         className={`relative flex h-full w-full bg-transparent select-none ${
           isPullingKnob ? "cursor-grabbing" : ""
@@ -919,6 +1324,42 @@ export function DrawerApp() {
                 </div>
               )}
 
+              {stage2Banner && !copyToast && (
+                <div className="pointer-events-none absolute top-3 left-1/2 z-[9998] flex max-w-[88%] -translate-x-1/2 animate-bounce items-center gap-1.5 rounded-full border border-amber-400/60 bg-stone-900/90 px-3.5 py-1.5 text-[11px] font-medium text-amber-100 shadow-lg backdrop-blur-xs">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span className="truncate">{stage2Banner}</span>
+                </div>
+              )}
+
+              {onboardingReady && (
+                <OnboardingOverlay
+                  state={onboarding}
+                  side={side}
+                  shortcuts={shortcuts}
+                  waitingForReopen={waitingForReopen}
+                  onStartReopenPractice={handleStartReopenPractice}
+                  onAdvanceStep={handleAdvanceOnboarding}
+                  onSkip={handleSkipOnboarding}
+                  onFinish={handleFinishOnboarding}
+                />
+              )}
+
+              {onboardingReady && (
+                <OnboardingChecklistPill
+                  onboarding={onboarding}
+                  onOpenChecklist={() => {
+                    setHelpTab("checklist");
+                    setHelpOpen(true);
+                  }}
+                  onDismiss={() =>
+                    updateOnboarding((prev) => ({
+                      ...prev,
+                      checklist_dismissed: true,
+                    }))
+                  }
+                />
+              )}
+
               {dateFilter !== "today" && !copyToast && (
                 <div
                   onPointerDown={(e) => e.stopPropagation()}
@@ -960,6 +1401,11 @@ export function DrawerApp() {
                   onHoverCard={handleHoverCard}
                   onOpenFile={handleOpenFile}
                   onRevealFile={handleRevealFile}
+                  onOpenUrl={handleOpenUrl}
+                  onRetryImageDownload={handleRetryImageDownload}
+                  onCancelImageDownload={handleCancelImageDownload}
+                  onOutboundDrag={handleOutboundDrag}
+                  isMissing={missingFileIds.has(card.id)}
                   isExeEcoExempt={
                     card.payload.type === "window" &&
                     ecoSettings.exempt_exes.includes(
@@ -1065,19 +1511,36 @@ export function DrawerApp() {
                 </ElasticOrb>
 
                 <ElasticOrb
-                  label="双击：整理卡片"
-                  onDoubleActivate={tidyPile}
+                  label="双击：整理卡片（归位到当前可见抽屉范围）"
+                  onDoubleActivate={() =>
+                    tidyPile(
+                      pileRef.current?.clientWidth ?? 480,
+                      pileRef.current?.clientHeight ?? 680,
+                      new Set(visibleCards.map((c) => c.id)),
+                    )
+                  }
                 >
                   <LayoutGrid className="h-3.5 w-3.5" />
                 </ElasticOrb>
 
-                <ElasticOrb
-                  label="双击：抽屉设置"
-                  active={isSilent}
-                  onDoubleActivate={() => setSettingsOpen(true)}
-                >
-                  <Settings className="h-3.5 w-3.5" />
-                </ElasticOrb>
+                <div className="relative">
+                  {hasUnseenSettingsHotspot && (
+                    <span
+                      title="新功能提示：万物拖放与帮助中心已上线"
+                      className="pointer-events-none absolute -top-0.5 -right-0.5 z-20 flex h-2.5 w-2.5"
+                    >
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
+                      <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-amber-500 ring-1 ring-white" />
+                    </span>
+                  )}
+                  <ElasticOrb
+                    label="双击：抽屉设置与帮助"
+                    active={isSilent}
+                    onDoubleActivate={handleOpenSettings}
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                  </ElasticOrb>
+                </div>
               </div>
             </main>
 
@@ -1167,7 +1630,39 @@ export function DrawerApp() {
               </Dialog.Close>
             </div>
 
-            <div className="space-y-3 text-xs text-stone-700">
+            <div className="note-scroll max-h-[72vh] space-y-3 pr-1 text-xs text-stone-700">
+              {/* Stage 3: Onboarding replay & Help Center */}
+              <div className="rounded border border-[#e5d8c5] bg-[#faf5ec] p-2.5">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-stone-800">
+                    <BookOpen className="h-3.5 w-3.5 text-amber-800" />
+                    新手教程与帮助中心
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleReplayOnboarding}
+                    className="inline-flex items-center justify-center gap-1 rounded border border-[#d6c2a5] bg-white px-2 py-1.5 text-[11px] font-medium text-stone-800 transition-colors hover:bg-[#f5ede0]"
+                  >
+                    <RotateCcw className="h-3 w-3 text-amber-800" />
+                    重新播放教程
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      setHelpTab("features");
+                      setHelpOpen(true);
+                    }}
+                    className="inline-flex items-center justify-center gap-1 rounded bg-stone-800 px-2 py-1.5 text-[11px] font-medium text-amber-50 transition-colors hover:bg-stone-700"
+                  >
+                    <BookOpen className="h-3 w-3" />
+                    帮助与快捷键
+                  </button>
+                </div>
+              </div>
+
               <div className="flex items-center justify-between">
                 <span>停靠朝向</span>
                 <div className="flex gap-1">
@@ -1247,7 +1742,7 @@ export function DrawerApp() {
                   </button>
                 </div>
                 <p className="mt-1.5 text-[10.5px] leading-relaxed text-stone-500">
-                  默认关闭。开启后通过系统任务计划在登录时静默自启（无 UAC 弹窗）。
+                  默认关闭。开启后登录 Windows 时以普通权限静默启动（无 UAC 弹窗）。
                 </p>
               </div>
 
@@ -1271,6 +1766,26 @@ export function DrawerApp() {
                 </div>
                 <p className="mt-1.5 text-[10.5px] leading-relaxed text-stone-500">
                   默认关闭。关闭时连续收纳软件不会反复弹出抽屉打断操作；开启后每次收纳都会自动滑出抽屉展示。
+                </p>
+              </div>
+
+              <div className="rounded border border-[#e5d8c5] bg-[#faf5ec] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-stone-800">
+                    <FileText className="h-3.5 w-3.5 text-stone-700" />
+                    清理失效文件快捷方式
+                  </span>
+                  <button
+                    type="button"
+                    disabled={missingFileIds.size === 0}
+                    onClick={() => void handlePurgeMissingFiles()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded bg-rose-700 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-rose-800 disabled:cursor-not-allowed disabled:bg-stone-200/80 disabled:text-stone-400"
+                  >
+                    清理 ({missingFileIds.size})
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[10.5px] leading-relaxed text-stone-500">
+                  仅移除已被移动或删除的本地文件引用卡片，不会触碰任何磁盘原文件。
                 </p>
               </div>
 
@@ -1409,6 +1924,22 @@ export function DrawerApp() {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      {/* Stage 3: Extensible Help Center, Shortcut Cheatsheet & Onboarding Checklist */}
+      <HelpCenterModal
+        open={helpOpen}
+        onOpenChange={setHelpOpen}
+        initialTab={helpTab}
+        shortcuts={shortcuts}
+        onboarding={onboarding}
+        onReplayOnboarding={handleReplayOnboarding}
+        onToggleChecklistBanner={(dismissed) =>
+          updateOnboarding((prev) => ({
+            ...prev,
+            checklist_dismissed: dismissed,
+          }))
+        }
+      />
     </Tooltip.Provider>
   );
 }
