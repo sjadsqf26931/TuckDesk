@@ -33,9 +33,16 @@
   <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Download the latest release (single-file exe, no install)</strong></a>
 </p>
 
-<!-- 📸 Demo GIF goes here: record a 10-second clip of "drag a file in → stash a window → restore it in place" and replace this line
-<img src="./docs/demo.gif" width="820" alt="TuckDesk demo" />
--->
+<p>
+<img src="./%E6%A1%8C%E9%9D%A2%E5%9B%BE%E6%A0%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Stash desktop icons" />
+<br/><sub>Stash desktop icons</sub>
+<br/><br/>
+<img src="./%E6%A1%8C%E9%9D%A2%E7%AA%97%E5%8F%A3%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Stash app windows" />
+<br/><sub>Stash app windows</sub>
+<br/><br/>
+<img src="./%E7%BD%91%E9%A1%B5%E5%9B%BE%E7%89%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Stash web images" />
+<br/><sub>Stash web images</sub>
+</p>
 
 </div>
 

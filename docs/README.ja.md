@@ -33,9 +33,16 @@
   <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ 最新版をダウンロード（単一 exe、インストール不要）</strong></a>
 </p>
 
-<!-- 📸 デモ GIF はここへ：「ファイルをドラッグイン → ウィンドウを収納 → その場で復元」の10秒クリップを録画してこの行と置き換えてください
-<img src="./docs/demo.gif" width="820" alt="TuckDesk demo" />
--->
+<p>
+<img src="./%E6%A1%8C%E9%9D%A2%E5%9B%BE%E6%A0%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="デスクトップアイコンの収納" />
+<br/><sub>デスクトップアイコンの収納</sub>
+<br/><br/>
+<img src="./%E6%A1%8C%E9%9D%A2%E7%AA%97%E5%8F%A3%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="アプリウィンドウの収納" />
+<br/><sub>アプリウィンドウの収納</sub>
+<br/><br/>
+<img src="./%E7%BD%91%E9%A1%B5%E5%9B%BE%E7%89%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Web画像の収納" />
+<br/><sub>Web画像の収納</sub>
+</p>
 
 </div>
 

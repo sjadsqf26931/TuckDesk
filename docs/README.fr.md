@@ -33,9 +33,16 @@
   <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Télécharger la dernière version (exe en un seul fichier, sans installation)</strong></a>
 </p>
 
-<!-- 📸 Le GIF de démo va ici : enregistrez un clip de 10 secondes de « glisser un fichier dedans → ranger une fenêtre → la restaurer sur place » et remplacez cette ligne
-<img src="./docs/demo.gif" width="820" alt="TuckDesk demo" />
--->
+<p>
+<img src="./%E6%A1%8C%E9%9D%A2%E5%9B%BE%E6%A0%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Ranger les icônes du bureau" />
+<br/><sub>Ranger les icônes du bureau</sub>
+<br/><br/>
+<img src="./%E6%A1%8C%E9%9D%A2%E7%AA%97%E5%8F%A3%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Ranger les fenêtres d'applications" />
+<br/><sub>Ranger les fenêtres d'applications</sub>
+<br/><br/>
+<img src="./%E7%BD%91%E9%A1%B5%E5%9B%BE%E7%89%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Ranger les images web" />
+<br/><sub>Ranger les images web</sub>
+</p>
 
 </div>
 

@@ -33,9 +33,16 @@
   <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ 下載最新版（單一 exe，免安裝）</strong></a>
 </p>
 
-<!-- 📸 示範 GIF 放這裡：錄一段 10 秒的「把檔案拖進去 → 收納視窗 → 原位還原」，取代這一行
-<img src="./docs/demo.gif" width="820" alt="TuckDesk demo" />
--->
+<p>
+<img src="./%E6%A1%8C%E9%9D%A2%E5%9B%BE%E6%A0%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="桌面圖示收納" />
+<br/><sub>桌面圖示收納</sub>
+<br/><br/>
+<img src="./%E6%A1%8C%E9%9D%A2%E7%AA%97%E5%8F%A3%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="桌面視窗收納" />
+<br/><sub>桌面視窗收納</sub>
+<br/><br/>
+<img src="./%E7%BD%91%E9%A1%B5%E5%9B%BE%E7%89%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="網頁圖片收納" />
+<br/><sub>網頁圖片收納</sub>
+</p>
 
 </div>
 

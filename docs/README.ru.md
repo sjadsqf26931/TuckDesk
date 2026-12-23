@@ -33,9 +33,16 @@
   <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Скачать последнюю версию (один exe, без установки)</strong></a>
 </p>
 
-<!-- 📸 Сюда — демо-GIF: запишите 10 секунд «перетащить файл в ящик → убрать окно → вернуть на место» и замените эту строку
-<img src="./docs/demo.gif" width="820" alt="TuckDesk demo" />
--->
+<p>
+<img src="./%E6%A1%8C%E9%9D%A2%E5%9B%BE%E6%A0%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Уборка значков рабочего стола" />
+<br/><sub>Уборка значков рабочего стола</sub>
+<br/><br/>
+<img src="./%E6%A1%8C%E9%9D%A2%E7%AA%97%E5%8F%A3%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Уборка окон приложений" />
+<br/><sub>Уборка окон приложений</sub>
+<br/><br/>
+<img src="./%E7%BD%91%E9%A1%B5%E5%9B%BE%E7%89%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Уборка картинок из браузера" />
+<br/><sub>Уборка картинок из браузера</sub>
+</p>
 
 </div>
 

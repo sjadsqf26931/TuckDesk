@@ -33,9 +33,16 @@
   <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Baixar a versão mais recente (exe de arquivo único, sem instalação)</strong></a>
 </p>
 
-<!-- 📸 O GIF de demonstração vai aqui: grave um clipe de 10 segundos de "arrastar um arquivo para dentro → guardar uma janela → restaurá-la no lugar" e substitua esta linha
-<img src="./docs/demo.gif" width="820" alt="TuckDesk demo" />
--->
+<p>
+<img src="./%E6%A1%8C%E9%9D%A2%E5%9B%BE%E6%A0%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Guardar ícones da área de trabalho" />
+<br/><sub>Guardar ícones da área de trabalho</sub>
+<br/><br/>
+<img src="./%E6%A1%8C%E9%9D%A2%E7%AA%97%E5%8F%A3%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Guardar janelas de aplicativos" />
+<br/><sub>Guardar janelas de aplicativos</sub>
+<br/><br/>
+<img src="./%E7%BD%91%E9%A1%B5%E5%9B%BE%E7%89%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Guardar imagens da web" />
+<br/><sub>Guardar imagens da web</sub>
+</p>
 
 </div>
 

@@ -33,9 +33,16 @@
   <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ 下载最新版（单文件 exe，免安装）</strong></a>
 </p>
 
-<!-- 📸 演示 GIF 放这里：录一段「拖文件进抽屉 → 收纳窗口 → 原位重放」的 10 秒动图，替换下面这行
-<img src="./docs/demo.gif" width="820" alt="TuckDesk demo" />
--->
+<p>
+<img src="./docs/%E6%A1%8C%E9%9D%A2%E5%9B%BE%E6%A0%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="桌面图标收纳" />
+<br/><sub>桌面图标收纳</sub>
+<br/><br/>
+<img src="./docs/%E6%A1%8C%E9%9D%A2%E7%AA%97%E5%8F%A3%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="桌面窗口收纳" />
+<br/><sub>桌面窗口收纳</sub>
+<br/><br/>
+<img src="./docs/%E7%BD%91%E9%A1%B5%E5%9B%BE%E7%89%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="网页图片收纳" />
+<br/><sub>网页图片收纳</sub>
+</p>
 
 </div>
 
