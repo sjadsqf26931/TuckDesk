@@ -479,14 +479,18 @@ pub fn restore_all_resources_from_journal(journal_path: &Path) -> usize {
     count
 }
 
-/// Manual, user-initiated working set trim (EmptyWorkingSet) from a card's context menu.
-/// Never called automatically or on a timer.
+/// Manual, user-initiated working set trim (EmptyWorkingSet / SetProcessWorkingSetSizeEx)
+/// from a card's context menu. Never called automatically or on a timer.
 #[cfg(target_os = "windows")]
 pub fn manual_trim_working_set(identity: &WindowIdentity) -> Result<(), String> {
-    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED};
+    use windows::Win32::System::Memory::{
+        SetProcessWorkingSetSizeEx, SETPROCESSWORKINGSETSIZEEX_FLAGS,
+    };
     use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
     use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+        OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SET_QUOTA,
     };
 
     if identity.pid == 0 || identity.pid == std::process::id() {
@@ -497,12 +501,21 @@ pub fn manual_trim_working_set(identity: &WindowIdentity) -> Result<(), String> 
     }
 
     unsafe {
+        // Prefer full PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA first because some Windows
+        // builds reject EmptyWorkingSet with only PROCESS_QUERY_LIMITED_INFORMATION.
         let handle = OpenProcess(
-            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA,
+            PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA,
             false,
             identity.pid,
         )
-        .map_err(|_| "无法访问目标进程（权限不足或进程已退出）".to_string())?;
+        .or_else(|_| {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA,
+                false,
+                identity.pid,
+            )
+        })
+        .map_err(|_| "无法访问目标进程（权限不足、受系统保护或进程已退出）".to_string())?;
 
         if !verify_process_identity_handle(
             handle,
@@ -513,9 +526,30 @@ pub fn manual_trim_working_set(identity: &WindowIdentity) -> Result<(), String> 
             return Err("目标进程身份已变化或已退出，已取消内存回收".to_string());
         }
 
-        let res = EmptyWorkingSet(handle);
+        let res = EmptyWorkingSet(handle).or_else(|_| {
+            SetProcessWorkingSetSizeEx(
+                handle,
+                usize::MAX,
+                usize::MAX,
+                SETPROCESSWORKINGSETSIZEEX_FLAGS(0),
+            )
+        });
+        let err_code = if res.is_err() {
+            GetLastError().0
+        } else {
+            0
+        };
         let _ = CloseHandle(handle);
-        res.map_err(|_| "系统拒绝了工作集回收请求".to_string())
+
+        res.map_err(|_| {
+            if err_code == ERROR_ACCESS_DENIED.0 {
+                "系统拒绝了工作集回收请求（目标进程受保护或权限更高，普通权限下无法回收）".to_string()
+            } else if err_code != 0 {
+                format!("系统拒绝了工作集回收请求（错误码 {err_code}）")
+            } else {
+                "系统拒绝了工作集回收请求".to_string()
+            }
+        })
     }
 }
 

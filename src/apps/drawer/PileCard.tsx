@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import {
   AppWindow,
+  Check,
   CheckCheck,
   Copy,
   Download,
@@ -15,6 +16,7 @@ import {
   Link2,
   Pin,
   Plus,
+  Power,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -68,7 +70,7 @@ interface PileCardProps {
   onUpdateNote: (id: string, title: string, content: string) => void;
   onExportNote: (card: DrawerCard, format: "md" | "txt") => void;
   onCopyImage: (cardId: string) => void;
-  onSelectCard: (cardId: string) => void;
+  onSelectCard: (cardId: string, opts?: { ctrlKey?: boolean }) => void;
   onHoverCard: (cardId: string | null) => void;
   onOpenFile: (path: string) => void;
   onRevealFile: (path: string) => void;
@@ -80,6 +82,14 @@ interface PileCardProps {
   isExeEcoExempt?: boolean;
   onToggleEcoExempt?: (exePath: string, exempt: boolean) => void;
   onTrimWorkingSet?: (card: DrawerCard) => void;
+  onCloseWindow?: (card: DrawerCard) => void;
+  isSelected?: boolean;
+  selectedCount?: number;
+  batchDragDelta?: { dx: number; dy: number } | null;
+  onBatchDragMove?: (dx: number, dy: number) => void;
+  onBatchDragCommit?: (dx: number, dy: number) => void;
+  onBatchReleaseToDesktop?: () => void;
+  onBatchRemove?: () => void;
   onToggleStar: (id: string) => void;
   onRemove: (id: string) => void;
 }
@@ -230,6 +240,14 @@ export const PileCard = memo(function PileCard({
   isExeEcoExempt = false,
   onToggleEcoExempt,
   onTrimWorkingSet,
+  onCloseWindow,
+  isSelected = false,
+  selectedCount = 0,
+  batchDragDelta = null,
+  onBatchDragMove,
+  onBatchDragCommit,
+  onBatchReleaseToDesktop,
+  onBatchRemove,
   onToggleStar,
   onRemove,
 }: PileCardProps) {
@@ -242,7 +260,9 @@ export const PileCard = memo(function PileCard({
   const [addTaskSignal, setAddTaskSignal] = useState(0);
   const [titleDraft, setTitleDraft] = useState(card.title);
   const [editingTitle, setEditingTitle] = useState(false);
+  const [noteEditing, setNoteEditing] = useState(false);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const isMultiSelected = Boolean(isSelected && selectedCount > 1);
 
   useEffect(() => {
     setTitleDraft(card.title);
@@ -453,12 +473,43 @@ export const PileCard = memo(function PileCard({
     window.addEventListener("contextmenu", handleWindowContextMenu, true);
   };
 
+  // Exit note edit mode when clicking outside the note card or pressing Escape
+  useEffect(() => {
+    if (!noteEditing) return;
+    const onDocPointerDown = (ev: PointerEvent) => {
+      if (cardRef.current && !cardRef.current.contains(ev.target as Node)) {
+        setNoteEditing(false);
+        setEditingTitle(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setNoteEditing(false);
+        setEditingTitle(false);
+      }
+    };
+    document.addEventListener("pointerdown", onDocPointerDown, true);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onDocPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [noteEditing]);
+
   // --- Left-button card drag (tldraw/Excalidraw pattern: window capture + rAF + GPU translate3d) ---
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    onSelectCard(card.id);
+    const isCtrlToggle = (e.ctrlKey || e.metaKey) && e.button === 0;
+    onSelectCard(card.id, { ctrlKey: isCtrlToggle });
     setFlyDone(true);
     e.currentTarget.classList.remove("animate-fly-in-right", "animate-fly-in-left");
+    if (isCtrlToggle) {
+      e.stopPropagation();
+      return;
+    }
+    // Drag-protection for notes in drawer: only allow inner buttons/inputs when noteEditing is active
+    const allowInnerControls = !isNoteCard || noteEditing;
     if (
+      allowInnerControls &&
       (e.target as HTMLElement).closest(
         "button, input, textarea, [data-note-interactive='true']",
       )
@@ -468,7 +519,9 @@ export const PileCard = memo(function PileCard({
     if ((e.target as HTMLElement).closest("[data-resize-handle='true']")) return;
 
     if (e.button === 2) {
-      startRightRotateTracking(e);
+      if (!isMultiSelected) {
+        startRightRotateTracking(e);
+      }
       return;
     }
 
@@ -482,6 +535,8 @@ export const PileCard = memo(function PileCard({
     } catch {
       // Ignore if pointer capture is unavailable
     }
+
+    const groupDrag = isMultiSelected;
 
     // Bring to front in memory immediately without firing a mid-drag SQLite echo
     onBringToFront(card.id, false);
@@ -580,6 +635,19 @@ export const PileCard = memo(function PileCard({
       const startDy = nextY - origin.cardY;
 
       dragOrigin.current = null;
+
+      if (groupDrag) {
+        if (cardRef.current) {
+          cardRef.current.style.transform = isFile
+            ? "scale(1)"
+            : `rotate(${rot}deg)`;
+        }
+        setDragging(false);
+        setNearEdge(false);
+        onDragStateChange(false, false);
+        onBatchDragCommit?.(startDx, startDy);
+        return;
+      }
 
       if (releasedOut) {
         if (cardRef.current) {
@@ -682,6 +750,11 @@ export const PileCard = memo(function PileCard({
 
       if (origin.rafId === null) {
         origin.rafId = window.requestAnimationFrame(applyVisualTransform);
+      }
+
+      if (groupDrag) {
+        onBatchDragMove?.(dx, dy);
+        return;
       }
 
       const edge = isNearReleaseEdge(ev.clientX, origin.cardX + dx);
@@ -929,6 +1002,26 @@ export const PileCard = memo(function PileCard({
         : "animate-fly-in-left"
       : "";
 
+  const renderBatchContextMenuItems = () => (
+    <>
+      <ContextMenu.Item
+        onSelect={() => onBatchReleaseToDesktop?.()}
+        className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium outline-none hover:bg-stone-100"
+      >
+        <ExternalLink className="h-3.5 w-3.5" />
+        放置到桌面（{selectedCount}）
+      </ContextMenu.Item>
+      <ContextMenu.Separator className="my-1 h-px bg-stone-200" />
+      <ContextMenu.Item
+        onSelect={() => onBatchRemove?.()}
+        className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-rose-700 outline-none hover:bg-rose-50"
+      >
+        <Trash2 className="h-3.5 w-3.5" />
+        删除（{selectedCount}）
+      </ContextMenu.Item>
+    </>
+  );
+
   // Dedicated compact, rounded, non-resizable file hyperlink icon card
   if (isFileIconCard && card.payload.type === "drop_file") {
     const filePayload = card.payload;
@@ -939,6 +1032,10 @@ export const PileCard = memo(function PileCard({
             ref={cardRef}
             onAnimationEnd={() => setFlyDone(true)}
             onPointerDown={(e) => {
+              if (e.button === 2) {
+                onSelectCard(card.id);
+                return;
+              }
               if (e.button !== 0) return;
               setFlyDone(true);
               handlePointerDown(e);
@@ -956,10 +1053,12 @@ export const PileCard = memo(function PileCard({
             style={{
               left: card.pile_x,
               top: card.pile_y,
-              zIndex: dragging ? 9999 : card.z_index,
+              zIndex: dragging || isMultiSelected ? 9998 : card.z_index,
               transform: dragging
                 ? `translate3d(${dragOrigin.current?.lastDx ?? 0}px, ${dragOrigin.current?.lastDy ?? 0}px, 0) scale(1.06)`
-                : "scale(1)",
+                : batchDragDelta
+                  ? `translate3d(${batchDragDelta.dx}px, ${batchDragDelta.dy}px, 0) scale(1.03)`
+                  : "scale(1)",
             }}
             className={`group pile-card ${flyClass} ${
               dragging ? "dragging cursor-grabbing" : "cursor-grab"
@@ -968,11 +1067,18 @@ export const PileCard = memo(function PileCard({
                 ? "border-rose-300/90 bg-[#fff8f8]/95"
                 : "border-[#e2d7c6] bg-[#fffdf9]/95"
             } ${
-              dragging
-                ? "shadow-[0_14px_28px_rgba(52,34,16,0.3)] ring-1 ring-amber-500/40"
-                : "shadow-[0_4px_12px_rgba(52,34,16,0.16)] hover:border-[#cbb89d] hover:shadow-[0_8px_18px_rgba(52,34,16,0.22)]"
+              isMultiSelected
+                ? "ring-2 ring-amber-500/85 shadow-[0_10px_22px_rgba(180,100,20,0.28)]"
+                : dragging
+                  ? "shadow-[0_14px_28px_rgba(52,34,16,0.3)] ring-1 ring-amber-500/40"
+                  : "shadow-[0_4px_12px_rgba(52,34,16,0.16)] hover:border-[#cbb89d] hover:shadow-[0_8px_18px_rgba(52,34,16,0.22)]"
             }`}
           >
+            {isMultiSelected && (
+              <span className="pointer-events-none absolute -top-1.5 -left-1.5 z-30 flex h-4 w-4 items-center justify-center rounded-full bg-amber-600 text-white shadow-sm">
+                <Check className="h-2.5 w-2.5 stroke-[3]" />
+              </span>
+            )}
             {isMissing && (
               <span className="absolute top-1 left-1 z-20 rounded bg-rose-600/90 px-1 py-0.2 text-[8.5px] font-semibold leading-tight text-white shadow-xs">
                 已失效
@@ -1012,47 +1118,53 @@ export const PileCard = memo(function PileCard({
 
         <ContextMenu.Portal>
           <ContextMenu.Content className="z-[10000] min-w-40 rounded-md border border-stone-300 bg-[#fdfcfa] p-1 text-xs text-stone-700 shadow-xl">
-            {isMissing ? (
-              <ContextMenu.Item
-                onSelect={() => onRemove(card.id)}
-                className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium text-rose-700 outline-none hover:bg-rose-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                移除失效快捷方式
-              </ContextMenu.Item>
+            {isMultiSelected ? (
+              renderBatchContextMenuItems()
             ) : (
               <>
+                {isMissing ? (
+                  <ContextMenu.Item
+                    onSelect={() => onRemove(card.id)}
+                    className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium text-rose-700 outline-none hover:bg-rose-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    移除失效快捷方式
+                  </ContextMenu.Item>
+                ) : (
+                  <>
+                    <ContextMenu.Item
+                      onSelect={() => onOpenFile(filePayload.file_path)}
+                      className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium outline-none hover:bg-stone-100"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      打开文件 / 启动
+                    </ContextMenu.Item>
+                    <ContextMenu.Item
+                      onSelect={() => onRevealFile(filePayload.file_path)}
+                      className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      打开所在位置
+                    </ContextMenu.Item>
+                  </>
+                )}
                 <ContextMenu.Item
-                  onSelect={() => onOpenFile(filePayload.file_path)}
-                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium outline-none hover:bg-stone-100"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  打开文件 / 启动
-                </ContextMenu.Item>
-                <ContextMenu.Item
-                  onSelect={() => onRevealFile(filePayload.file_path)}
+                  onSelect={() => onToggleStar(card.id)}
                   className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
                 >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  打开所在位置
+                  <Star className="h-3.5 w-3.5" />
+                  {card.is_starred ? "取消星标" : "星标收藏"}
+                </ContextMenu.Item>
+                <ContextMenu.Separator className="my-1 h-px bg-stone-200" />
+                <ContextMenu.Item
+                  onSelect={() => onRemove(card.id)}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-rose-700 outline-none hover:bg-rose-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  移除快捷方式
                 </ContextMenu.Item>
               </>
             )}
-            <ContextMenu.Item
-              onSelect={() => onToggleStar(card.id)}
-              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
-            >
-              <Star className="h-3.5 w-3.5" />
-              {card.is_starred ? "取消星标" : "星标收藏"}
-            </ContextMenu.Item>
-            <ContextMenu.Separator className="my-1 h-px bg-stone-200" />
-            <ContextMenu.Item
-              onSelect={() => onRemove(card.id)}
-              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-rose-700 outline-none hover:bg-rose-50"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              移除快捷方式
-            </ContextMenu.Item>
           </ContextMenu.Content>
         </ContextMenu.Portal>
       </ContextMenu.Root>
@@ -1075,6 +1187,10 @@ export const PileCard = memo(function PileCard({
             ref={cardRef}
             onAnimationEnd={() => setFlyDone(true)}
             onPointerDown={(e) => {
+              if (e.button === 2) {
+                onSelectCard(card.id);
+                return;
+              }
               if (e.button !== 0) return;
               setFlyDone(true);
               handlePointerDown(e);
@@ -1087,19 +1203,28 @@ export const PileCard = memo(function PileCard({
             style={{
               left: card.pile_x,
               top: card.pile_y,
-              zIndex: dragging ? 9999 : card.z_index,
+              zIndex: dragging || isMultiSelected ? 9998 : card.z_index,
               transform: dragging
                 ? `translate3d(${dragOrigin.current?.lastDx ?? 0}px, ${dragOrigin.current?.lastDy ?? 0}px, 0) scale(1.06)`
-                : "scale(1)",
+                : batchDragDelta
+                  ? `translate3d(${batchDragDelta.dx}px, ${batchDragDelta.dy}px, 0) scale(1.03)`
+                  : "scale(1)",
             }}
             className={`group pile-card ${flyClass} ${
               dragging ? "dragging cursor-grabbing" : "cursor-grab"
             } absolute flex w-[112px] flex-col items-center rounded-2xl border border-[#d6e0ea] bg-[#fbfdff]/95 px-2.5 pt-2.5 pb-2 select-none ${
-              dragging
-                ? "shadow-[0_14px_28px_rgba(30,52,82,0.28)] ring-1 ring-sky-500/40"
-                : "shadow-[0_4px_12px_rgba(30,52,82,0.14)] hover:border-[#b4cae0] hover:shadow-[0_8px_18px_rgba(30,52,82,0.2)]"
+              isMultiSelected
+                ? "ring-2 ring-amber-500/85 shadow-[0_10px_22px_rgba(180,100,20,0.28)]"
+                : dragging
+                  ? "shadow-[0_14px_28px_rgba(30,52,82,0.28)] ring-1 ring-sky-500/40"
+                  : "shadow-[0_4px_12px_rgba(30,52,82,0.14)] hover:border-[#b4cae0] hover:shadow-[0_8px_18px_rgba(30,52,82,0.2)]"
             }`}
           >
+            {isMultiSelected && (
+              <span className="pointer-events-none absolute -top-1.5 -left-1.5 z-30 flex h-4 w-4 items-center justify-center rounded-full bg-amber-600 text-white shadow-sm">
+                <Check className="h-2.5 w-2.5 stroke-[3]" />
+              </span>
+            )}
             {card.is_starred && (
               <Star
                 className="absolute top-1.5 right-1.5 h-3 w-3 text-amber-600"
@@ -1132,35 +1257,41 @@ export const PileCard = memo(function PileCard({
 
         <ContextMenu.Portal>
           <ContextMenu.Content className="z-[10000] min-w-40 rounded-md border border-stone-300 bg-[#fdfcfa] p-1 text-xs text-stone-700 shadow-xl">
-            <ContextMenu.Item
-              onSelect={() => onOpenUrl?.(linkUrl)}
-              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium outline-none hover:bg-stone-100"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              在浏览器中打开
-            </ContextMenu.Item>
-            <ContextMenu.Item
-              onSelect={() => void navigator.clipboard.writeText(linkUrl)}
-              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
-            >
-              <Copy className="h-3.5 w-3.5" />
-              复制链接
-            </ContextMenu.Item>
-            <ContextMenu.Item
-              onSelect={() => onToggleStar(card.id)}
-              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
-            >
-              <Star className="h-3.5 w-3.5" />
-              {card.is_starred ? "取消星标" : "星标收藏"}
-            </ContextMenu.Item>
-            <ContextMenu.Separator className="my-1 h-px bg-stone-200" />
-            <ContextMenu.Item
-              onSelect={() => onRemove(card.id)}
-              className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-rose-700 outline-none hover:bg-rose-50"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              移除书签
-            </ContextMenu.Item>
+            {isMultiSelected ? (
+              renderBatchContextMenuItems()
+            ) : (
+              <>
+                <ContextMenu.Item
+                  onSelect={() => onOpenUrl?.(linkUrl)}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 font-medium outline-none hover:bg-stone-100"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  在浏览器中打开
+                </ContextMenu.Item>
+                <ContextMenu.Item
+                  onSelect={() => void navigator.clipboard.writeText(linkUrl)}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  复制链接
+                </ContextMenu.Item>
+                <ContextMenu.Item
+                  onSelect={() => onToggleStar(card.id)}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 outline-none hover:bg-stone-100"
+                >
+                  <Star className="h-3.5 w-3.5" />
+                  {card.is_starred ? "取消星标" : "星标收藏"}
+                </ContextMenu.Item>
+                <ContextMenu.Separator className="my-1 h-px bg-stone-200" />
+                <ContextMenu.Item
+                  onSelect={() => onRemove(card.id)}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-rose-700 outline-none hover:bg-rose-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  移除书签
+                </ContextMenu.Item>
+              </>
+            )}
           </ContextMenu.Content>
         </ContextMenu.Portal>
       </ContextMenu.Root>
@@ -1187,6 +1318,11 @@ export const PileCard = memo(function PileCard({
             if ((e.target as HTMLElement).closest("[data-resize-handle='true']")) {
               return;
             }
+            if (isNoteCard && !noteEditing) {
+              e.stopPropagation();
+              setNoteEditing(true);
+              return;
+            }
             if (card.kind === "window") {
               onReleaseToDesktop(card);
             } else if (card.payload.type === "pin_image" && imageCardStatus === "ready") {
@@ -1207,13 +1343,15 @@ export const PileCard = memo(function PileCard({
                     )}px`
                   : `${Math.round(BASE_CARD_WIDTH * cardScale)}px`,
               height: isNoteCard ? `${noteHeight}px` : undefined,
-              zIndex: isInteracting ? 9999 : card.z_index,
-              willChange: isInteracting ? "transform" : undefined,
+              zIndex: isInteracting || noteEditing ? 9999 : isMultiSelected ? 9998 : card.z_index,
+              willChange: isInteracting || batchDragDelta ? "transform" : undefined,
               transformOrigin: "center center",
               "--card-rot": `${card.rotation}deg`,
               transform: dragging
                 ? `translate3d(${dragOrigin.current?.lastDx ?? 0}px, ${dragOrigin.current?.lastDy ?? 0}px, 0) rotate(${card.rotation}deg) scale(1.02)`
-                : `rotate(${card.rotation}deg)`,
+                : batchDragDelta
+                  ? `translate3d(${batchDragDelta.dx}px, ${batchDragDelta.dy}px, 0) rotate(${card.rotation}deg) scale(1.01)`
+                  : `rotate(${card.rotation}deg)`,
             } as React.CSSProperties
           }
           className={`group pile-card ${flyClass} ${
@@ -1225,13 +1363,22 @@ export const PileCard = memo(function PileCard({
                 ? "cursor-grabbing"
                 : "cursor-grab"
           } absolute rounded-[4px] border select-none ${
-            nearEdge
-              ? "border-amber-600 bg-white shadow-[0_14px_30px_rgba(68,42,18,0.38)] ring-1 ring-amber-500/70"
-              : isInteracting
-                ? `${meta.surface} shadow-[4px_20px_34px_rgba(46,28,12,0.36)]`
-                : `${meta.surface} shadow-[2px_6px_14px_rgba(48,28,12,0.24)] hover:shadow-[3px_10px_20px_rgba(48,28,12,0.3)]`
+            isMultiSelected
+              ? `${meta.surface} ring-2 ring-amber-500/85 shadow-[4px_16px_28px_rgba(160,92,20,0.28)]`
+              : noteEditing
+                ? `${meta.surface} ring-2 ring-amber-500/75 shadow-[4px_18px_32px_rgba(46,28,12,0.3)]`
+                : nearEdge
+                  ? "border-amber-600 bg-white shadow-[0_14px_30px_rgba(68,42,18,0.38)] ring-1 ring-amber-500/70"
+                  : isInteracting
+                    ? `${meta.surface} shadow-[4px_20px_34px_rgba(46,28,12,0.36)]`
+                    : `${meta.surface} shadow-[2px_6px_14px_rgba(48,28,12,0.24)] hover:shadow-[3px_10px_20px_rgba(48,28,12,0.3)]`
           }`}
         >
+          {isMultiSelected && (
+            <span className="pointer-events-none absolute -top-2 -left-2 z-40 flex h-5 w-5 items-center justify-center rounded-full bg-amber-600 text-white shadow-sm">
+              <Check className="h-3 w-3 stroke-[3]" />
+            </span>
+          )}
           {/* Resize handles: free 8-direction (edges + corners) for note cards, 4-corner proportional for others */}
           {isNoteCard
             ? NOTE_RESIZE_HANDLES.map((h) => (
@@ -1361,8 +1508,27 @@ export const PileCard = memo(function PileCard({
             </div>
 
             <div className="flex shrink-0 items-center gap-0.5">
-              {card.payload.type === "pin_note" && (
+              {card.payload.type === "pin_note" && !noteEditing && (
+                <span
+                  title="当前为防误触拖动保护状态，双击便签激活编辑与按钮"
+                  className="pointer-events-none mr-0.5 rounded bg-stone-200/75 px-1.5 py-0.5 text-[9.5px] font-medium text-stone-500"
+                >
+                  双击编辑
+                </span>
+              )}
+              {card.payload.type === "pin_note" && noteEditing && (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNoteEditing(false);
+                      setEditingTitle(false);
+                    }}
+                    className="mr-0.5 rounded bg-amber-600 px-1.5 py-0.5 text-[9.5px] font-medium text-white transition-colors hover:bg-amber-700"
+                    title="退出编辑并恢复拖动保护（Esc 或点击外部也可退出）"
+                  >
+                    完成
+                  </button>
                   <button
                     type="button"
                     onClick={() => setAddTaskSignal((n) => n + 1)}
@@ -1387,28 +1553,34 @@ export const PileCard = memo(function PileCard({
                   )}
                 </>
               )}
-              <button
-                type="button"
-                onClick={() => onReleaseToDesktop(card)}
-                className="rounded p-1 text-stone-400 transition-colors hover:bg-stone-200/70 hover:text-stone-800"
-                title={card.kind === "window" ? "重放" : "贴到桌面"}
-              >
-                <ExternalLink className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onToggleStar(card.id)}
-                className={`rounded p-1 transition-colors ${
-                  card.is_starred
-                    ? "text-amber-600"
-                    : "text-stone-400 hover:bg-stone-200/60 hover:text-stone-700"
+              <div
+                className={`flex items-center gap-0.5 ${
+                  isNoteCard && !noteEditing ? "pointer-events-none opacity-60" : ""
                 }`}
               >
-                <Star
-                  className="h-3 w-3"
-                  fill={card.is_starred ? "currentColor" : "none"}
-                />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => onReleaseToDesktop(card)}
+                  className="rounded p-1 text-stone-400 transition-colors hover:bg-stone-200/70 hover:text-stone-800"
+                  title={card.kind === "window" ? "重放" : "贴到桌面"}
+                >
+                  <ExternalLink className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleStar(card.id)}
+                  className={`rounded p-1 transition-colors ${
+                    card.is_starred
+                      ? "text-amber-600"
+                      : "text-stone-400 hover:bg-stone-200/60 hover:text-stone-700"
+                  }`}
+                >
+                  <Star
+                    className="h-3 w-3"
+                    fill={card.is_starred ? "currentColor" : "none"}
+                  />
+                </button>
+              </div>
             </div>
           </div>
           )}
@@ -1460,12 +1632,18 @@ export const PileCard = memo(function PileCard({
             )}
 
             {card.payload.type === "pin_note" && (
-              <InlineNoteEditor
-                compact
-                content={card.payload.content}
-                onChange={handleNoteContentChange}
-                addTaskSignal={addTaskSignal}
-              />
+              <div
+                className={`flex min-h-0 flex-1 flex-col ${
+                  noteEditing ? "" : "pointer-events-none select-none"
+                }`}
+              >
+                <InlineNoteEditor
+                  compact
+                  content={card.payload.content}
+                  onChange={handleNoteContentChange}
+                  addTaskSignal={addTaskSignal}
+                />
+              </div>
             )}
 
             {card.payload.type === "drop_file" && (
@@ -1479,6 +1657,10 @@ export const PileCard = memo(function PileCard({
 
       <ContextMenu.Portal>
         <ContextMenu.Content className="z-[10000] min-w-40 rounded-md border border-stone-300 bg-[#fdfcfa] p-1 text-xs text-stone-700 shadow-xl">
+          {isMultiSelected ? (
+            renderBatchContextMenuItems()
+          ) : (
+            <>
           {(!isImageCard || imageCardStatus === "ready") && (
             <ContextMenu.Item
               onSelect={() => onReleaseToDesktop(card)}
@@ -1593,6 +1775,15 @@ export const PileCard = memo(function PileCard({
                   手动释放闲置内存
                 </ContextMenu.Item>
               )}
+              {onCloseWindow && (
+                <ContextMenu.Item
+                  onSelect={() => onCloseWindow(card)}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-rose-700 outline-none hover:bg-rose-50"
+                >
+                  <Power className="h-3.5 w-3.5" />
+                  关闭该软件
+                </ContextMenu.Item>
+              )}
             </>
           )}
           {card.payload.type === "pin_note" && (
@@ -1651,6 +1842,8 @@ export const PileCard = memo(function PileCard({
                 <Trash2 className="h-3.5 w-3.5" />
                 删除
               </ContextMenu.Item>
+            </>
+          )}
             </>
           )}
         </ContextMenu.Content>

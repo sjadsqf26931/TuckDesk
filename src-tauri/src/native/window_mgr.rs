@@ -531,6 +531,109 @@ pub fn restore_stashed_window(
     Ok(())
 }
 
+/// Live state of a previously stashed window on the OS desktop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowLiveState {
+    /// Window still exists with matching identity and remains hidden in the drawer.
+    StillHidden,
+    /// Window still exists with matching identity, but became visible on its own
+    /// (e.g., via its own notification/tray popup).
+    EscapedVisible,
+    /// Window was closed, or its HWND/PID/class/process creation time no longer matches.
+    ClosedOrChanged,
+}
+
+/// Inspect whether a stashed window is still hidden, escaped back to visible, or closed/reused.
+#[cfg(target_os = "windows")]
+pub fn inspect_window_live_state(identity: &WindowIdentity) -> WindowLiveState {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+    };
+
+    unsafe {
+        let hwnd = HWND(identity.hwnd as *mut _);
+        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
+            return WindowLiveState::ClosedOrChanged;
+        }
+
+        let mut current_pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut current_pid));
+        if current_pid == 0 || current_pid != identity.pid {
+            return WindowLiveState::ClosedOrChanged;
+        }
+
+        let mut class_buf = [0u16; 256];
+        let class_len = GetClassNameW(hwnd, &mut class_buf);
+        let current_class = String::from_utf16_lossy(&class_buf[..class_len as usize]);
+        if current_class != identity.class_name {
+            return WindowLiveState::ClosedOrChanged;
+        }
+
+        if !identity.process_creation_time.is_empty() && identity.process_creation_time != "0" {
+            if let Ok((cur_ctime, _)) = read_process_identity(current_pid) {
+                if cur_ctime != 0 && cur_ctime.to_string() != identity.process_creation_time {
+                    return WindowLiveState::ClosedOrChanged;
+                }
+            }
+        }
+
+        if IsWindowVisible(hwnd).as_bool() {
+            WindowLiveState::EscapedVisible
+        } else {
+            WindowLiveState::StillHidden
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn inspect_window_live_state(_identity: &WindowIdentity) -> WindowLiveState {
+    WindowLiveState::ClosedOrChanged
+}
+
+/// Gracefully close a stashed window via WM_CLOSE after strong identity verification.
+/// Returns `Ok(true)` if the window is already gone or closed cleanly; returns `Ok(false)`
+/// if the window stayed alive (e.g., showing an unsaved-changes dialog or minimizing to tray),
+/// in which case it is made visible so it does not remain invisibly stuck.
+#[cfg(target_os = "windows")]
+pub fn close_stashed_window(
+    identity: &WindowIdentity,
+    journal_path: &Path,
+) -> Result<bool, String> {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsWindow, PostMessageW, SetForegroundWindow, ShowWindow, SW_SHOW, WM_CLOSE,
+    };
+
+    if inspect_window_live_state(identity) == WindowLiveState::ClosedOrChanged {
+        remove_from_journal(journal_path, identity.hwnd);
+        return Ok(true);
+    }
+
+    unsafe {
+        let hwnd = HWND(identity.hwnd as *mut _);
+        let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+        std::thread::sleep(std::time::Duration::from_millis(180));
+
+        let closed = !IsWindow(hwnd).as_bool();
+        if !closed {
+            // App may be showing a "Save changes?" prompt or intercepting close; reveal it so user isn't stuck.
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        remove_from_journal(journal_path, identity.hwnd);
+        Ok(closed)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn close_stashed_window(
+    _identity: &WindowIdentity,
+    _journal_path: &Path,
+) -> Result<bool, String> {
+    Ok(true)
+}
+
 /// Look up the authoritative WindowIdentity from the local recovery journal by HWND,
 /// falling back to the provided identity if not found.
 pub fn find_in_journal(journal_path: &Path, hwnd: isize) -> Option<WindowIdentity> {
@@ -539,7 +642,7 @@ pub fn find_in_journal(journal_path: &Path, hwnd: isize) -> Option<WindowIdentit
         .find(|item| item.hwnd == hwnd)
 }
 
-fn remove_from_journal(journal_path: &Path, hwnd: isize) {
+pub(crate) fn remove_from_journal(journal_path: &Path, hwnd: isize) {
     let mut journal = load_journal(journal_path);
     journal.retain(|item| item.hwnd != hwnd);
     let _ = save_journal_atomic(journal_path, &journal);

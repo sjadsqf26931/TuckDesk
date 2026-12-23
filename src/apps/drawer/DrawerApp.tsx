@@ -32,6 +32,7 @@ import {
   DEFAULT_SHORTCUTS,
   ipcAddFileLinks,
   ipcCancelImageDownload,
+  ipcCloseWindowCard,
   ipcCheckMissingFileLinks,
   ipcCloseDrawer,
   ipcCommitDrawerWidth,
@@ -208,7 +209,6 @@ export function DrawerApp() {
     togglePinToDesktop,
     updateNoteCard,
     restoreWindow,
-    restoreAllWindows,
     removeCard,
   } = useDrawerStore();
 
@@ -263,6 +263,12 @@ export function DrawerApp() {
   const [copyToast, setCopyToast] = useState<string | null>(null);
   const pileRef = useRef<HTMLDivElement | null>(null);
   const selectedCardIdRef = useRef<string | null>(null);
+  const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
+  const selectedCardIdsRef = useRef<string[]>([]);
+  const [batchDragDelta, setBatchDragDelta] = useState<{
+    dx: number;
+    dy: number;
+  } | null>(null);
   const hoveredCardIdRef = useRef<string | null>(null);
   const cardsRef = useRef<DrawerCard[]>(cards);
   cardsRef.current = cards;
@@ -859,6 +865,24 @@ export function DrawerApp() {
     [showCopyToast],
   );
 
+  const handleCloseWindowCard = useCallback(
+    async (card: DrawerCard) => {
+      if (card.payload.type !== "window") return;
+      try {
+        const closed = await ipcCloseWindowCard(card.id, card.payload.identity);
+        await hydrateFromBackend();
+        showCopyToast(
+          closed
+            ? `已关闭「${card.title}」并清理卡片`
+            : `已向「${card.title}」发送关闭指令并移出抽屉`,
+        );
+      } catch (err) {
+        showCopyToast(`关闭失败：${String(err)}`);
+      }
+    },
+    [hydrateFromBackend, showCopyToast],
+  );
+
   const drawerCards = cards.filter((c) => c.location === "drawer");
 
   const matchesDateFilter = (c: DrawerCard): boolean => {
@@ -898,8 +922,6 @@ export function DrawerApp() {
     image: dateScopedCards.filter((c) => matchesFilter(c, "image")).length,
     drop: dateScopedCards.filter((c) => matchesFilter(c, "drop")).length,
   };
-
-  const stashedWindowCount = cards.filter((c) => c.kind === "window").length;
 
   const handleToggleCategoryMenu = () => {
     setDateMenuOpen(false);
@@ -998,9 +1020,127 @@ export function DrawerApp() {
     [],
   );
 
-  const handleSelectCard = useCallback((id: string) => {
-    selectedCardIdRef.current = id;
+  useEffect(() => {
+    selectedCardIdsRef.current = selectedCardIds;
+  }, [selectedCardIds]);
+
+  // Clear multi-selection on Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && selectedCardIdsRef.current.length > 0) {
+        setSelectedCardIds([]);
+        selectedCardIdRef.current = null;
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  const handleSelectCard = useCallback(
+    (id: string, opts?: { ctrlKey?: boolean }) => {
+      if (opts?.ctrlKey) {
+        setSelectedCardIds((prev) => {
+          const base =
+            prev.length === 0 &&
+            selectedCardIdRef.current &&
+            selectedCardIdRef.current !== id
+              ? [selectedCardIdRef.current]
+              : prev;
+          const exists = base.includes(id);
+          const next = exists ? base.filter((x) => x !== id) : [...base, id];
+          selectedCardIdRef.current = next[next.length - 1] ?? null;
+          return next;
+        });
+        return;
+      }
+      selectedCardIdRef.current = id;
+      setSelectedCardIds((prev) => {
+        // Keep existing multi-selection when clicking/dragging/right-clicking a member of the group
+        if (prev.length > 1 && prev.includes(id)) {
+          return prev;
+        }
+        return [id];
+      });
+    },
+    [],
+  );
+
+  const handleBatchDragMove = useCallback((dx: number, dy: number) => {
+    setBatchDragDelta({ dx, dy });
+  }, []);
+
+  const handleBatchDragCommit = useCallback(
+    (dx: number, dy: number) => {
+      setBatchDragDelta(null);
+      const ids = selectedCardIdsRef.current;
+      if (ids.length <= 1 || (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)) return;
+      const currentCards = useDrawerStore.getState().cards;
+      const idSet = new Set(ids);
+      for (const c of currentCards) {
+        if (!idSet.has(c.id)) continue;
+        moveCardInPile(c.id, c.pile_x + dx, Math.max(8, c.pile_y + dy), true);
+      }
+    },
+    [moveCardInPile],
+  );
+
+  const handleBatchReleaseToDesktop = useCallback(() => {
+    const ids = [...selectedCardIdsRef.current];
+    if (ids.length === 0) return;
+    const currentCards = useDrawerStore.getState().cards;
+    const idSet = new Set(ids);
+    let released = 0;
+    for (const c of currentCards) {
+      if (!idSet.has(c.id)) continue;
+      if (c.kind === "window") {
+        void restoreWindow(c.id);
+        released += 1;
+      } else if (
+        c.payload.type === "pin_note" ||
+        (c.payload.type === "pin_image" &&
+          (c.payload.status ?? "ready") === "ready" &&
+          Boolean(c.payload.blob_hash))
+      ) {
+        void togglePinToDesktop(c.id);
+        released += 1;
+      }
+    }
+    setSelectedCardIds([]);
+    selectedCardIdRef.current = null;
+    if (released > 0) {
+      showCopyToast(`已将 ${released} 项放置到桌面`);
+    } else {
+      showCopyToast("所选卡片中没有可放置到桌面的项目");
+    }
+  }, [restoreWindow, showCopyToast, togglePinToDesktop]);
+
+  const handleBatchRemove = useCallback(() => {
+    const ids = [...selectedCardIdsRef.current];
+    if (ids.length === 0) return;
+    const currentCards = useDrawerStore.getState().cards;
+    const idSet = new Set(ids);
+    const windowCardsToClose: DrawerCard[] = [];
+    for (const c of currentCards) {
+      if (!idSet.has(c.id)) continue;
+      if (c.payload.type === "window") {
+        windowCardsToClose.push(c);
+      } else {
+        removeCard(c.id);
+      }
+    }
+    if (windowCardsToClose.length > 0) {
+      void Promise.all(
+        windowCardsToClose.map((c) =>
+          c.payload.type === "window"
+            ? ipcCloseWindowCard(c.id, c.payload.identity).catch(() => false)
+            : Promise.resolve(false),
+        ),
+      ).then(() => hydrateFromBackend());
+    }
+    setSelectedCardIds([]);
+    selectedCardIdRef.current = null;
+    showCopyToast(`已批量删除 ${ids.length} 张卡片`);
+  }, [hydrateFromBackend, removeCard, showCopyToast]);
 
   const handleHoverCard = useCallback((id: string | null) => {
     hoveredCardIdRef.current = id;
@@ -1117,6 +1257,13 @@ export function DrawerApp() {
     [handleTrimWorkingSet],
   );
 
+  const handleCloseWindowCardCb = useCallback(
+    (target: DrawerCard) => {
+      void handleCloseWindowCard(target);
+    },
+    [handleCloseWindowCard],
+  );
+
   const handleKnobPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -1151,6 +1298,10 @@ export function DrawerApp() {
   const handleFloorPointerDown = (e: React.PointerEvent<HTMLElement>) => {
     if (e.button !== 0) return;
     if (e.target !== e.currentTarget) return;
+    if (selectedCardIdsRef.current.length > 0) {
+      setSelectedCardIds([]);
+      selectedCardIdRef.current = null;
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     setIsFloorSwiping(true);
     floorSwipeRef.current = {
@@ -1414,21 +1565,25 @@ export function DrawerApp() {
                   }
                   onToggleEcoExempt={handleToggleEcoExemptCb}
                   onTrimWorkingSet={handleTrimWorkingSetCb}
+                  onCloseWindow={handleCloseWindowCardCb}
+                  isSelected={selectedCardIds.includes(card.id)}
+                  selectedCount={selectedCardIds.length}
+                  batchDragDelta={
+                    selectedCardIds.length > 1 && selectedCardIds.includes(card.id)
+                      ? batchDragDelta
+                      : null
+                  }
+                  onBatchDragMove={handleBatchDragMove}
+                  onBatchDragCommit={handleBatchDragCommit}
+                  onBatchReleaseToDesktop={handleBatchReleaseToDesktop}
+                  onBatchRemove={handleBatchRemove}
                   onToggleStar={toggleStar}
                   onRemove={removeCard}
                 />
               ))}
 
-              {/* 5 Immersive Turned-Oak Elastic Wooden Marbles blending naturally with the drawer */}
+              {/* 4 Immersive Turned-Oak Elastic Wooden Marbles blending naturally with the drawer */}
               <div className="absolute right-4 bottom-4 z-[9995] flex items-center gap-2.5">
-                <ElasticOrb
-                  label="双击：释放全部窗口"
-                  badge={stashedWindowCount}
-                  onDoubleActivate={() => void restoreAllWindows()}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </ElasticOrb>
-
                 <div className="relative">
                   {categoryMenuOpen && (
                     <div
@@ -1467,10 +1622,10 @@ export function DrawerApp() {
                   )}
 
                   <ElasticOrb
-                    label={`双击：展开分类（当前：${FILTER_LABEL[activeFilter]}）`}
+                    label={`单击：展开分类（当前：${FILTER_LABEL[activeFilter]}）`}
                     badge={activeFilter === "all" ? undefined : FILTER_LABEL[activeFilter]}
                     active={activeFilter !== "all" || categoryMenuOpen}
-                    onDoubleActivate={handleToggleCategoryMenu}
+                    onActivate={handleToggleCategoryMenu}
                   >
                     <Layers className="h-3.5 w-3.5" />
                   </ElasticOrb>
@@ -1488,7 +1643,7 @@ export function DrawerApp() {
                   )}
 
                   <ElasticOrb
-                    label={`双击：按时间热力图查看（当前：${
+                    label={`单击：按时间热力图查看（当前：${
                       dateFilter === "today" ? "今天" : dateFilter
                     }）`}
                     badge={
@@ -1497,22 +1652,22 @@ export function DrawerApp() {
                         : formatCompactDate(dateFilter)
                     }
                     active={dateFilter !== "today" || dateMenuOpen}
-                    onDoubleActivate={handleToggleDateMenu}
+                    onActivate={handleToggleDateMenu}
                   >
                     <CalendarDays className="h-3.5 w-3.5" />
                   </ElasticOrb>
                 </div>
 
                 <ElasticOrb
-                  label="双击：新建便签 / 导入文件"
-                  onDoubleActivate={() => setNoteOpen(true)}
+                  label="单击：新建便签 / 导入文件"
+                  onActivate={() => setNoteOpen(true)}
                 >
                   <Plus className="h-4 w-4" />
                 </ElasticOrb>
 
                 <ElasticOrb
-                  label="双击：整理卡片（归位到当前可见抽屉范围）"
-                  onDoubleActivate={() =>
+                  label="单击：整理卡片（归位到当前可见抽屉范围）"
+                  onActivate={() =>
                     tidyPile(
                       pileRef.current?.clientWidth ?? 480,
                       pileRef.current?.clientHeight ?? 680,
@@ -1534,9 +1689,9 @@ export function DrawerApp() {
                     </span>
                   )}
                   <ElasticOrb
-                    label="双击：抽屉设置与帮助"
+                    label="单击：抽屉设置与帮助"
                     active={isSilent}
-                    onDoubleActivate={handleOpenSettings}
+                    onActivate={handleOpenSettings}
                   >
                     <Settings className="h-3.5 w-3.5" />
                   </ElasticOrb>

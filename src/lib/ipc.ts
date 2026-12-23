@@ -308,6 +308,14 @@ export async function ipcRestoreWindowCard(
   await invoke("restore_window_card", { cardId, identity });
 }
 
+export async function ipcCloseWindowCard(
+  cardId: string,
+  identity: WindowIdentity,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  return invoke<boolean>("close_window_card", { cardId, identity });
+}
+
 export async function ipcRestoreAllWindows(): Promise<number> {
   if (!isTauriRuntime()) return 0;
   return invoke<number>("restore_all_windows");

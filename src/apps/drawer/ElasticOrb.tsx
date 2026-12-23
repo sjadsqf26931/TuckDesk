@@ -5,7 +5,7 @@ interface ElasticOrbProps {
   label: string;
   badge?: number | string;
   active?: boolean;
-  onDoubleActivate: () => void;
+  onActivate: () => void;
   children: React.ReactNode;
 }
 
@@ -18,24 +18,26 @@ const VISCOSITY_SCALE = 76;
  * - Radial asymptotic viscous damping: resistance rises smoothly with distance
  *   and asymptotically clings near MAX_PULL_DISTANCE without a hard box wall;
  * - Snaps back immediately with an elastic spring on release;
- * - Double-click activates its function.
+ * - Single-click (without dragging) activates its function.
  */
 export function ElasticOrb({
   label,
   badge,
   active,
-  onDoubleActivate,
+  onActivate,
   children,
 }: ElasticOrbProps) {
   const [offset, setOffset] = useState({ x: 0, y: 0, tension: 0 });
   const [dragging, setDragging] = useState(false);
   const [bouncing, setBouncing] = useState(false);
   const originRef = useRef<{ x: number; y: number } | null>(null);
+  const didDragRef = useRef(false);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     originRef.current = { x: e.clientX, y: e.clientY };
+    didDragRef.current = false;
     setDragging(true);
   };
 
@@ -44,6 +46,9 @@ export function ElasticOrb({
     const rawDx = e.clientX - originRef.current.x;
     const rawDy = e.clientY - originRef.current.y;
     const rawDist = Math.hypot(rawDx, rawDy);
+    if (rawDist >= 6) {
+      didDragRef.current = true;
+    }
     if (rawDist < 0.01) {
       setOffset({ x: 0, y: 0, tension: 0 });
       return;
@@ -60,20 +65,26 @@ export function ElasticOrb({
     });
   };
 
-  const snapBack = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const cancelDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!dragging) return;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
     originRef.current = null;
+    didDragRef.current = false;
     setDragging(false);
     setOffset({ x: 0, y: 0, tension: 0 });
   };
 
-  const handleDoubleClick = () => {
-    setBouncing(true);
-    setTimeout(() => setBouncing(false), 220);
-    onDoubleActivate();
+  const handlePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!dragging) return;
+    const shouldActivate = !didDragRef.current;
+    cancelDrag(e);
+    if (shouldActivate) {
+      setBouncing(true);
+      setTimeout(() => setBouncing(false), 220);
+      onActivate();
+    }
   };
 
   const activeScale = dragging
@@ -89,10 +100,9 @@ export function ElasticOrb({
           type="button"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
-          onPointerUp={snapBack}
-          onPointerCancel={snapBack}
-          onLostPointerCapture={snapBack}
-          onDoubleClick={handleDoubleClick}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={cancelDrag}
+          onLostPointerCapture={cancelDrag}
           style={{
             transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${activeScale})`,
           }}

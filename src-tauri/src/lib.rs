@@ -54,8 +54,10 @@ use crate::native::web_fetch::{
     read_clipboard_image_bytes, IMAGE_ACCEPT_HEADER,
 };
 use crate::native::window_mgr::{
-    find_in_journal, restore_all_from_journal, restore_stashed_window, stash_specific_hwnd,
+    close_stashed_window, find_in_journal, inspect_window_live_state, remove_from_journal,
+    restore_all_from_journal, restore_stashed_window, stash_specific_hwnd,
     stash_window_under_cursor, SavedPlacement, StashedWindowResult, WindowIdentity,
+    WindowLiveState,
 };
 use crate::storage::blob_store::BlobStore;
 use crate::storage::db::DrawerDatabase;
@@ -759,6 +761,7 @@ fn finalize_stashed_card(app: &AppHandle, stashed: StashedWindowResult) -> Resul
         false
     };
 
+    let new_hwnd = stashed.identity.hwnd;
     let card = DrawerCard {
         id: format!("win-{}", Uuid::new_v4()),
         title: stashed.title.clone(),
@@ -785,12 +788,47 @@ fn finalize_stashed_card(app: &AppHandle, stashed: StashedWindowResult) -> Resul
         },
     };
 
-    state
-        .db
-        .lock()
-        .map_err(|e| e.to_string())?
-        .upsert_card(&card)
-        .map_err(|e| e.to_string())?;
+    let orphan_hashes: Vec<String> = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        // Deduplicate: if this HWND already has stale/escaped WindowCard(s) in the drawer,
+        // remove them before inserting the fresh card so duplicate window cards can never accumulate.
+        let mut stale_thumbs: Vec<String> = Vec::new();
+        if let Ok(existing_cards) = db.list_cards() {
+            for existing in existing_cards {
+                if let CardPayload::Window {
+                    ref identity,
+                    ref thumbnail_hash,
+                    ..
+                } = existing.payload
+                {
+                    if identity.hwnd == new_hwnd {
+                        if let Some(h) = thumbnail_hash {
+                            stale_thumbs.push(h.clone());
+                        }
+                        let _ = db.delete_card(&existing.id);
+                    }
+                }
+            }
+        }
+        db.upsert_card(&card).map_err(|e| e.to_string())?;
+        if stale_thumbs.is_empty() {
+            Vec::new()
+        } else {
+            let live = collect_live_blob_hashes(&db);
+            stale_thumbs
+                .into_iter()
+                .filter(|h| !live.contains(h))
+                .collect()
+        }
+    };
+
+    if !orphan_hashes.is_empty() {
+        if let Ok(storage) = state.storage.lock() {
+            for h in orphan_hashes {
+                let _ = storage.blobs.remove_by_hash(&h);
+            }
+        }
+    }
 
     // Open drawer smoothly to showcase the flying-in stashed app card
     let side = state.side.lock().map(|s| *s).unwrap_or(EdgeSide::Right);
@@ -2281,6 +2319,9 @@ fn toggle_drawer(app: AppHandle, state: State<'_, AppState>) -> Result<bool, Str
         .unwrap_or(MIN_DRAWER_RATIO);
     let app_clone = app.clone();
     std::thread::spawn(move || {
+        if next {
+            reconcile_stashed_windows(&app_clone);
+        }
         slide_drawer_window(&app_clone, side, ratio, next, false);
         let _ = app_clone.emit("sidetray://drawer-visibility", next);
     });
@@ -2482,6 +2523,125 @@ async fn stash_cursor_window(app: AppHandle) -> Result<DrawerCard, String> {
         .map_err(|e| format!("窗口收纳任务中断: {e}"))?
 }
 
+/// Reconcile all stashed WindowCards against live OS windows:
+/// - If a stashed window broke out on its own (e.g. via notification/tray popup) or was closed,
+///   lift its background EcoQoS throttle, remove it from recovery journal, and delete the stale card.
+/// - If duplicate WindowCards exist for the same HWND, keep only the newest still-hidden one.
+fn reconcile_stashed_windows(app: &AppHandle) -> usize {
+    let state = app.state::<AppState>();
+
+    // Snapshot window cards from DB without holding the lock during Win32 inspection
+    let window_cards: Vec<(String, i64, WindowIdentity, Option<String>)> = {
+        let Ok(db) = state.db.lock() else {
+            return 0;
+        };
+        let Ok(cards) = db.list_cards() else {
+            return 0;
+        };
+        cards
+            .into_iter()
+            .filter_map(|c| match c.payload {
+                CardPayload::Window {
+                    identity,
+                    thumbnail_hash,
+                    ..
+                } => Some((c.id, c.updated_at, identity, thumbnail_hash)),
+                _ => None,
+            })
+            .collect()
+    };
+
+    if window_cards.is_empty() {
+        return 0;
+    }
+
+    // Group by HWND to detect duplicates; newest updated_at wins if the window is still hidden.
+    let mut newest_by_hwnd: HashMap<isize, (String, i64)> = HashMap::new();
+    for (id, updated_at, identity, _) in &window_cards {
+        match newest_by_hwnd.get(&identity.hwnd) {
+            Some((_, prev_ts)) if *prev_ts >= *updated_at => {}
+            _ => {
+                newest_by_hwnd.insert(identity.hwnd, (id.clone(), *updated_at));
+            }
+        }
+    }
+
+    let (journal_path, resource_journal_path) = {
+        let Ok(storage) = state.storage.lock() else {
+            return 0;
+        };
+        (
+            storage.journal_path.clone(),
+            storage.resource_journal_path.clone(),
+        )
+    };
+
+    let mut to_remove: Vec<(String, Option<String>)> = Vec::new();
+    let mut cleaned_hwnds: HashSet<isize> = HashSet::new();
+
+    for (id, _, identity, thumb_hash) in window_cards {
+        let is_newest_for_hwnd = newest_by_hwnd
+            .get(&identity.hwnd)
+            .map(|(keep_id, _)| keep_id == &id)
+            .unwrap_or(false);
+
+        let live_state = inspect_window_live_state(&identity);
+        match live_state {
+            WindowLiveState::StillHidden => {
+                if !is_newest_for_hwnd {
+                    // Older duplicate of an actively hidden window: remove card only, keep journal/throttle
+                    to_remove.push((id, thumb_hash));
+                }
+            }
+            WindowLiveState::EscapedVisible | WindowLiveState::ClosedOrChanged => {
+                if cleaned_hwnds.insert(identity.hwnd) {
+                    restore_process_resources(&resource_journal_path, identity.pid);
+                    remove_from_journal(&journal_path, identity.hwnd);
+                }
+                to_remove.push((id, thumb_hash));
+            }
+        }
+    }
+
+    if to_remove.is_empty() {
+        return 0;
+    }
+
+    let removed_count = to_remove.len();
+    let orphan_hashes: Vec<String> = {
+        let Ok(db) = state.db.lock() else {
+            return 0;
+        };
+        let mut candidate_thumbs: Vec<String> = Vec::new();
+        for (id, thumb) in to_remove {
+            let _ = db.delete_card(&id);
+            if let Some(h) = thumb {
+                candidate_thumbs.push(h);
+            }
+        }
+        if candidate_thumbs.is_empty() {
+            Vec::new()
+        } else {
+            let live = collect_live_blob_hashes(&db);
+            candidate_thumbs
+                .into_iter()
+                .filter(|h| !live.contains(h))
+                .collect()
+        }
+    };
+
+    if !orphan_hashes.is_empty() {
+        if let Ok(storage) = state.storage.lock() {
+            for h in orphan_hashes {
+                let _ = storage.blobs.remove_by_hash(&h);
+            }
+        }
+    }
+
+    let _ = app.emit("sidetray://cards-changed", ());
+    removed_count
+}
+
 #[tauri::command]
 async fn restore_window_card(
     app: AppHandle,
@@ -2502,8 +2662,32 @@ async fn restore_window_card(
     // Restore process scheduling & memory priority before showing window so it wakes at full speed
     restore_process_resources(&resource_journal_path, target_identity.pid);
 
-    // Restore first; only remove card & collapse drawer once restoration succeeds
-    restore_stashed_window(&target_identity, &journal_path)?;
+    // Restore first; if the target window is already dead/reused, auto-clean the zombie card
+    if let Err(err) = restore_stashed_window(&target_identity, &journal_path) {
+        if inspect_window_live_state(&target_identity) == WindowLiveState::ClosedOrChanged {
+            let orphan_hash = {
+                let db = state.db.lock().map_err(|e| e.to_string())?;
+                let thumb_hash = db
+                    .get_card(&card_id)
+                    .ok()
+                    .flatten()
+                    .and_then(|c| match c.payload {
+                        CardPayload::Window { thumbnail_hash, .. } => thumbnail_hash,
+                        _ => None,
+                    });
+                let _ = db.delete_card(&card_id);
+                thumb_hash.filter(|h| !collect_live_blob_hashes(&db).contains(h))
+            };
+            if let Some(hash) = orphan_hash {
+                if let Ok(storage) = state.storage.lock() {
+                    let _ = storage.blobs.remove_by_hash(&hash);
+                }
+            }
+            let _ = app.emit("sidetray://cards-changed", ());
+            return Err(format!("{err}，已自动清理该残留卡片"));
+        }
+        return Err(err);
+    }
 
     let orphan_hash = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -2543,6 +2727,55 @@ async fn restore_window_card(
     }
 
     Ok(())
+}
+
+#[tauri::command]
+async fn close_window_card(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    card_id: String,
+    identity: WindowIdentity,
+) -> Result<bool, String> {
+    let (journal_path, resource_journal_path) = {
+        let storage = state.storage.lock().map_err(|e| e.to_string())?;
+        (
+            storage.journal_path.clone(),
+            storage.resource_journal_path.clone(),
+        )
+    };
+    let target_identity = find_in_journal(&journal_path, identity.hwnd).unwrap_or(identity);
+
+    // Lift any background throttle before sending WM_CLOSE so the app can exit cleanly
+    restore_process_resources(&resource_journal_path, target_identity.pid);
+
+    let closed = tauri::async_runtime::spawn_blocking(move || {
+        close_stashed_window(&target_identity, &journal_path)
+    })
+    .await
+    .map_err(|e| format!("关闭窗口任务中断: {e}"))??;
+
+    let orphan_hash = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let thumb_hash = db
+            .get_card(&card_id)
+            .ok()
+            .flatten()
+            .and_then(|c| match c.payload {
+                CardPayload::Window { thumbnail_hash, .. } => thumbnail_hash,
+                _ => None,
+            });
+        let _ = db.delete_card(&card_id);
+        thumb_hash.filter(|h| !collect_live_blob_hashes(&db).contains(h))
+    };
+
+    if let Some(hash) = orphan_hash {
+        if let Ok(storage) = state.storage.lock() {
+            let _ = storage.blobs.remove_by_hash(&hash);
+        }
+    }
+
+    let _ = app.emit("sidetray://cards-changed", ());
+    Ok(closed)
 }
 
 #[tauri::command]
@@ -3539,6 +3772,17 @@ pub fn run() {
                 }
             });
 
+            // Reconcile stashed WindowCards on startup and every 2.5s (fast-path no-op when
+            // no window cards exist) so apps that break out via notifications/tray are auto-cleaned.
+            let h_reconcile = app.handle().clone();
+            std::thread::spawn(move || {
+                reconcile_stashed_windows(&h_reconcile);
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(2500));
+                    reconcile_stashed_windows(&h_reconcile);
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -3581,6 +3825,7 @@ pub fn run() {
             set_manual_silent,
             stash_cursor_window,
             restore_window_card,
+            close_window_card,
             restore_all_windows,
             get_eco_settings,
             set_bg_eco_enabled,
