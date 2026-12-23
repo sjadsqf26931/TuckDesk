@@ -1,6 +1,6 @@
 [package]
 name = "side-tray"
-version = "0.3.1"
+version = "0.3.2"
 description = "Desktop sticker drawer and workflow hub"
 authors = ["SideTray"]
 edition = "2021"
@@ -21,7 +21,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 xcap = "0.4"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico", "tiff", "tga", "qoi", "pnm"] }
 resvg = "0.44"
 base64 = "0.22"
 
@@ -39,6 +39,7 @@ windows = { version = "0.58", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
+  "Win32_Graphics_Imaging",
   "Win32_Networking_WinHttp",
   "Win32_Security",
   "Win32_Storage_FileSystem",

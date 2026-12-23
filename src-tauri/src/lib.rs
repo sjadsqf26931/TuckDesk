@@ -49,8 +49,8 @@ use crate::native::screenshot::{
 };
 use crate::native::single_instance::SingleInstanceGuard;
 use crate::native::web_fetch::{
-    decode_and_store_image, decode_and_store_image_with_thumb, fetch_page_meta,
-    fetch_remote_image_bytes_cancellable, fetch_url_bytes, open_http_url,
+    build_cdn_fallback_urls, decode_and_store_image, decode_and_store_image_with_thumb,
+    fetch_page_meta, fetch_remote_image_bytes_cancellable, fetch_url_bytes, open_http_url,
     read_clipboard_image_bytes, IMAGE_ACCEPT_HEADER,
 };
 use crate::native::window_mgr::{
@@ -2125,19 +2125,37 @@ fn spawn_async_image_download(
             .ok()
             .map(|s| s.paths.blobs_dir.clone());
 
-        let outcome = fetch_remote_image_bytes_cancellable(
-            &image_url,
-            source_page.as_deref(),
-            Some(&cancel_flag),
-        )
-        .and_then(|raw| {
+        let try_fetch_and_decode = |url: &str, dir: &std::path::PathBuf| {
+            let raw = fetch_remote_image_bytes_cancellable(
+                url,
+                source_page.as_deref(),
+                Some(&cancel_flag),
+            )?;
             if cancel_flag.load(Ordering::SeqCst) {
                 return Err("已取消下载".to_string());
             }
-            let dir = blobs_dir.ok_or_else(|| "无法访问缓存目录".to_string())?;
-            let store = BlobStore::new(dir).map_err(|e| e.to_string())?;
+            let store = BlobStore::new(dir.clone()).map_err(|e| e.to_string())?;
             decode_and_store_image_with_thumb(&raw, &store)
-        });
+        };
+
+        let outcome = match blobs_dir {
+            None => Err("无法访问缓存目录".to_string()),
+            Some(ref dir) => {
+                let mut res = try_fetch_and_decode(&image_url, dir);
+                if res.is_err() && !cancel_flag.load(Ordering::SeqCst) {
+                    for fallback_url in build_cdn_fallback_urls(&image_url) {
+                        if cancel_flag.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        if let Ok(stored) = try_fetch_and_decode(&fallback_url, dir) {
+                            res = Ok(stored);
+                            break;
+                        }
+                    }
+                }
+                res
+            }
+        };
 
         // Clean up cancel registry entry if it still points to our flag
         if let Ok(mut map) = state.image_download_cancels.lock() {

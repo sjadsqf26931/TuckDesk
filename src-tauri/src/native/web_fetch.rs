@@ -1,17 +1,15 @@
-use std::io::Cursor;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use image::codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder};
-use image::{DynamicImage, ExtendedColorType, ImageEncoder, ImageFormat, ImageReader};
+use image::{DynamicImage, ExtendedColorType, ImageEncoder};
 
+use crate::native::image_codec::decode_any_image_to_rgba;
 use crate::storage::blob_store::BlobStore;
 
 pub const MAX_IMAGE_DOWNLOAD_BYTES: usize = 15 * 1024 * 1024; // 15 MB safety cap
 pub const IMAGE_ACCEPT_HEADER: &str =
-    "image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/x-icon,*/*;q=0.5";
-const MAX_IMAGE_DIMENSION: u32 = 16_384;
-const MAX_IMAGE_PIXELS: u64 = 64_000_000;
+    "image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml,image/x-icon,*/*;q=0.5";
 const THUMBNAIL_MAX_EDGE: u32 = 480;
 
 #[derive(Debug, Clone)]
@@ -29,18 +27,6 @@ pub struct PageMeta {
     pub icon_url: Option<String>,
 }
 
-fn format_to_mime(fmt: ImageFormat) -> &'static str {
-    match fmt {
-        ImageFormat::Png => "image/png",
-        ImageFormat::Jpeg => "image/jpeg",
-        ImageFormat::WebP => "image/webp",
-        ImageFormat::Gif => "image/gif",
-        ImageFormat::Bmp => "image/bmp",
-        ImageFormat::Ico => "image/x-icon",
-        _ => "image/png",
-    }
-}
-
 fn encode_rgba_fast_png(rgba: &image::RgbaImage) -> Result<Vec<u8>, String> {
     let mut png_bytes = Vec::new();
     let encoder =
@@ -56,62 +42,32 @@ fn encode_rgba_fast_png(rgba: &image::RgbaImage) -> Result<Vec<u8>, String> {
     Ok(png_bytes)
 }
 
-fn looks_like_svg(bytes: &[u8]) -> bool {
-    let prefix_len = bytes.len().min(1024);
-    let head = String::from_utf8_lossy(&bytes[..prefix_len]);
-    let trimmed = head.trim_start_matches('\u{feff}').trim_start();
-    let lower = trimmed.to_ascii_lowercase();
-    lower.starts_with("<svg")
-        || (lower.starts_with("<?xml") && lower.contains("<svg"))
-        || (lower.starts_with("<!--") && lower.contains("<svg"))
-        || (lower.starts_with("<!doctype svg") && lower.contains("<svg"))
-}
-
-fn rasterize_svg_to_rgba(bytes: &[u8]) -> Result<image::RgbaImage, String> {
-    let mut opt = resvg::usvg::Options::default();
-    opt.fontdb_mut().load_system_fonts();
-
-    let tree = resvg::usvg::Tree::from_data(bytes, &opt)
-        .map_err(|e| format!("SVG 解析失败: {e}"))?;
-    let size = tree.size();
-    let orig_w = size.width().max(1.0);
-    let orig_h = size.height().max(1.0);
-
-    // Render crisply up to 1600px on the longest edge (at least 2x for small SVGs)
-    let target_scale = if orig_w.max(orig_h) < 400.0 {
-        2.0_f32
-    } else {
-        (1600.0_f32 / orig_w.max(orig_h)).min(1.0)
+/// Build fallback URLs for CDN-transcoded image formats (e.g. Bilibili/OSS `.avif` URLs
+/// like `...jpg@96w_96h_1c_1s_!web-avatar.avif`) in case the local machine lacks an AV1 WIC codec.
+pub fn build_cdn_fallback_urls(url: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let (base, query_and_hash) = match url.find(|c| c == '?' || c == '#') {
+        Some(idx) => (&url[..idx], &url[idx..]),
+        None => (url, ""),
     };
-    let out_w = ((orig_w * target_scale).round() as u32).clamp(1, 1600);
-    let out_h = ((orig_h * target_scale).round() as u32).clamp(1, 1600);
-
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(out_w, out_h)
-        .ok_or_else(|| "创建 SVG 渲染画布失败".to_string())?;
-    let sx = out_w as f32 / orig_w;
-    let sy = out_h as f32 / orig_h;
-    let transform = resvg::tiny_skia::Transform::from_scale(sx, sy);
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
-
-    // tiny-skia uses premultiplied RGBA; un-premultiply cleanly for PNG storage
-    let mut rgba_raw = pixmap.take();
-    for px in rgba_raw.chunks_exact_mut(4) {
-        let a = px[3];
-        if a > 0 && a < 255 {
-            let af = a as f32 / 255.0;
-            px[0] = ((px[0] as f32 / af).min(255.0)) as u8;
-            px[1] = ((px[1] as f32 / af).min(255.0)) as u8;
-            px[2] = ((px[2] as f32 / af).min(255.0)) as u8;
+    let lower_base = base.to_ascii_lowercase();
+    if lower_base.ends_with(".avif") {
+        let stem = &base[..base.len() - 5];
+        out.push(format!("{stem}.webp{query_and_hash}"));
+        if let Some(at_idx) = base.rfind('@') {
+            let orig = &base[..at_idx];
+            if orig.starts_with("http://") || orig.starts_with("https://") {
+                out.push(format!("{orig}{query_and_hash}"));
+            }
         }
     }
-
-    image::RgbaImage::from_raw(out_w, out_h, rgba_raw)
-        .ok_or_else(|| "SVG 像素转换失败".to_string())
+    out
 }
 
-/// Decodes arbitrary image bytes (PNG, JPEG, WebP, GIF, BMP, ICO, SVG) after verifying magic bytes
-/// and dimensions against decompression bombs, stores full-res PNG in BlobStore (SHA-256 dedup),
-/// and generates a lightweight thumbnail only when the image exceeds 480px.
+/// Decodes arbitrary image bytes through the unified `image_codec` pipeline
+/// (SVG/resvg → Rust `image` crate → Windows WIC native AVIF/HEIC/JXR/RAW),
+/// re-encodes as fast PNG in BlobStore (SHA-256 dedup), and generates a lightweight
+/// thumbnail only when the image exceeds 480px.
 pub fn decode_and_store_image_with_thumb(
     bytes: &[u8],
     blob_store: &BlobStore,
@@ -123,34 +79,9 @@ pub fn decode_and_store_image_with_thumb(
         return Err("图片体积超过 15MB 限制".to_string());
     }
 
-    let (rgba, mime_type) = if looks_like_svg(bytes) {
-        let rendered = rasterize_svg_to_rgba(bytes)?;
-        (rendered, "image/svg+xml".to_string())
-    } else {
-        let reader = ImageReader::new(Cursor::new(bytes))
-            .with_guessed_format()
-            .map_err(|e| format!("无法识别图片格式: {e}"))?;
-        let detected_fmt = reader
-            .format()
-            .ok_or_else(|| "无法识别真实图片格式（可能受防盗链拦截或非图片内容）".to_string())?;
-        let mime = format_to_mime(detected_fmt).to_string();
-
-        let (dim_w, dim_h) = reader
-            .into_dimensions()
-            .map_err(|e| format!("无法读取图片尺寸（可能受防盗链拦截或非图片内容）: {e}"))?;
-        if dim_w == 0
-            || dim_h == 0
-            || dim_w > MAX_IMAGE_DIMENSION
-            || dim_h > MAX_IMAGE_DIMENSION
-            || (dim_w as u64).saturating_mul(dim_h as u64) > MAX_IMAGE_PIXELS
-        {
-            return Err(format!("图片尺寸超出安全限制 ({dim_w}x{dim_h})"));
-        }
-
-        let img = image::load_from_memory_with_format(bytes, detected_fmt)
-            .map_err(|e| format!("无法解码图片格式（可能受防盗链拦截或非图片内容）: {e}"))?;
-        (img.to_rgba8(), mime)
-    };
+    let decoded = decode_any_image_to_rgba(bytes)?;
+    let rgba = decoded.rgba;
+    let mime_type = decoded.mime_type;
 
     let width = rgba.width();
     let height = rgba.height();

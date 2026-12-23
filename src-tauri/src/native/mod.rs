@@ -3,6 +3,7 @@ pub mod coords;
 pub mod export;
 pub mod file_icon;
 pub mod hotzone;
+pub mod image_codec;
 pub mod ole;
 pub mod resource_mgr;
 pub mod screenshot;
