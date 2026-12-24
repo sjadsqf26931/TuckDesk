@@ -103,12 +103,30 @@ pub enum CardPayload {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DrawerBox {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_pile_x")]
+    pub pile_x: f64,
+    #[serde(default = "default_pile_y")]
+    pub pile_y: f64,
+    #[serde(default = "default_z_index")]
+    pub z_index: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DrawerCard {
     pub id: String,
     pub title: String,
     pub kind: CardKind,
     pub location: CardLocation,
     pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub box_id: Option<String>,
+    #[serde(default)]
+    pub box_entered_at: Option<i64>,
     pub sort_order: i64,
     /// Freeform pile layout inside the 1/3-screen drawer
     #[serde(default = "default_pile_x")]

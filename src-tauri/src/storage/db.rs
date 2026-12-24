@@ -1,7 +1,16 @@
 use std::path::Path;
 use rusqlite::{params, Connection, Result};
+use serde::{Deserialize, Serialize};
 
-use crate::core::card::{CardKind, CardLocation, CardPayload, DrawerCard};
+use crate::core::card::{CardKind, CardLocation, CardPayload, DrawerBox, DrawerCard};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceInfo {
+    pub id: String,
+    pub name: String,
+    pub sort_order: i64,
+    pub created_at: i64,
+}
 
 pub struct DrawerDatabase {
     conn: Connection,
@@ -27,12 +36,24 @@ impl DrawerDatabase {
                 created_at INTEGER NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS boxes (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                pile_x REAL NOT NULL DEFAULT 36.0,
+                pile_y REAL NOT NULL DEFAULT 36.0,
+                z_index INTEGER NOT NULL DEFAULT 1,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS cards (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
                 kind TEXT NOT NULL,
                 location TEXT NOT NULL,
                 workspace_id TEXT,
+                box_id TEXT,
+                box_entered_at INTEGER,
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 pile_x REAL NOT NULL DEFAULT 28.0,
                 pile_y REAL NOT NULL DEFAULT 28.0,
@@ -57,6 +78,19 @@ impl DrawerDatabase {
         let _ = conn.execute("ALTER TABLE cards ADD COLUMN z_index INTEGER NOT NULL DEFAULT 1", []);
         let _ = conn.execute("ALTER TABLE cards ADD COLUMN rotation REAL NOT NULL DEFAULT 0.0", []);
         let _ = conn.execute("ALTER TABLE cards ADD COLUMN scale REAL NOT NULL DEFAULT 1.0", []);
+        let _ = conn.execute("ALTER TABLE cards ADD COLUMN box_id TEXT", []);
+        let _ = conn.execute("ALTER TABLE cards ADD COLUMN box_entered_at INTEGER", []);
+        let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_cards_box_id ON cards (box_id)", []);
+
+        // Ensure default workspace always exists
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO workspaces (id, name, sort_order, created_at) VALUES ('default', '默认工作区', 0, ?1)",
+            params![now_ms],
+        );
 
         Ok(Self { conn })
     }
@@ -94,6 +128,8 @@ impl DrawerDatabase {
             is_starred: row.get::<_, i64>(13)? != 0,
             expires_at: row.get(14)?,
             payload,
+            box_id: row.get(16)?,
+            box_entered_at: row.get(17)?,
         })
     }
 
@@ -101,7 +137,8 @@ impl DrawerDatabase {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, kind, location, workspace_id, sort_order,
                     pile_x, pile_y, z_index, rotation, scale,
-                    created_at, updated_at, is_starred, expires_at, payload_json
+                    created_at, updated_at, is_starred, expires_at, payload_json,
+                    box_id, box_entered_at
              FROM cards
              ORDER BY z_index ASC, created_at ASC",
         )?;
@@ -119,7 +156,8 @@ impl DrawerDatabase {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, kind, location, workspace_id, sort_order,
                     pile_x, pile_y, z_index, rotation, scale,
-                    created_at, updated_at, is_starred, expires_at, payload_json
+                    created_at, updated_at, is_starred, expires_at, payload_json,
+                    box_id, box_entered_at
              FROM cards
              WHERE id = ?1",
         )?;
@@ -150,9 +188,10 @@ impl DrawerDatabase {
             INSERT INTO cards (
                 id, title, kind, location, workspace_id, sort_order,
                 pile_x, pile_y, z_index, rotation, scale,
-                created_at, updated_at, is_starred, expires_at, payload_json
+                created_at, updated_at, is_starred, expires_at, payload_json,
+                box_id, box_entered_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
             ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
                 kind = excluded.kind,
@@ -167,7 +206,9 @@ impl DrawerDatabase {
                 updated_at = excluded.updated_at,
                 is_starred = excluded.is_starred,
                 expires_at = excluded.expires_at,
-                payload_json = excluded.payload_json
+                payload_json = excluded.payload_json,
+                box_id = excluded.box_id,
+                box_entered_at = excluded.box_entered_at
             "#,
             params![
                 card.id,
@@ -186,6 +227,8 @@ impl DrawerDatabase {
                 if card.is_starred { 1 } else { 0 },
                 card.expires_at,
                 payload_json,
+                card.box_id,
+                card.box_entered_at,
             ],
         )?;
 
@@ -225,6 +268,177 @@ impl DrawerDatabase {
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value],
         )?;
+        Ok(())
+    }
+
+    pub fn list_workspaces(&self) -> Result<Vec<WorkspaceInfo>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, sort_order, created_at
+             FROM workspaces
+             ORDER BY sort_order ASC, created_at ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(WorkspaceInfo {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                sort_order: row.get(2)?,
+                created_at: row.get(3)?,
+            })
+        })?;
+        let mut result = Vec::new();
+        for ws in rows {
+            result.push(ws?);
+        }
+        Ok(result)
+    }
+
+    pub fn create_workspace(&self, id: &str, name: &str, created_at: i64) -> Result<WorkspaceInfo> {
+        let next_order: i64 = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM workspaces",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(1);
+        self.conn.execute(
+            "INSERT INTO workspaces (id, name, sort_order, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, name, next_order, created_at],
+        )?;
+        Ok(WorkspaceInfo {
+            id: id.to_string(),
+            name: name.to_string(),
+            sort_order: next_order,
+            created_at,
+        })
+    }
+
+    pub fn rename_workspace(&self, id: &str, name: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE workspaces SET name = ?1 WHERE id = ?2",
+            params![name, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_workspace(&self, id: &str) -> Result<()> {
+        if id == "default" {
+            return Ok(());
+        }
+        // Safely migrate any cards in this workspace back to "default" so no user data is lost
+        self.conn.execute(
+            "UPDATE cards SET workspace_id = 'default' WHERE workspace_id = ?1",
+            params![id],
+        )?;
+        self.conn
+            .execute("DELETE FROM workspaces WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn move_cards_to_workspace(&self, card_ids: &[String], workspace_id: &str) -> Result<usize> {
+        let mut moved = 0usize;
+        for id in card_ids {
+            if let Ok(n) = self.conn.execute(
+                "UPDATE cards SET workspace_id = ?1 WHERE id = ?2",
+                params![workspace_id, id],
+            ) {
+                moved += n;
+            }
+        }
+        Ok(moved)
+    }
+
+    pub fn list_boxes(&self) -> Result<Vec<DrawerBox>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, pile_x, pile_y, z_index, created_at, updated_at
+             FROM boxes
+             ORDER BY z_index ASC, created_at ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(DrawerBox {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                pile_x: row.get(2)?,
+                pile_y: row.get(3)?,
+                z_index: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+            })
+        })?;
+        let mut result = Vec::new();
+        for b in rows {
+            result.push(b?);
+        }
+        Ok(result)
+    }
+
+    pub fn upsert_box(&self, b: &DrawerBox) -> Result<()> {
+        self.conn.execute(
+            r#"
+            INSERT INTO boxes (id, name, pile_x, pile_y, z_index, created_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                pile_x = excluded.pile_x,
+                pile_y = excluded.pile_y,
+                z_index = excluded.z_index,
+                updated_at = excluded.updated_at
+            "#,
+            params![
+                b.id,
+                b.name,
+                b.pile_x,
+                b.pile_y,
+                b.z_index,
+                b.created_at,
+                b.updated_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn rename_box(&self, id: &str, name: &str, updated_at: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE boxes SET name = ?1, updated_at = ?2 WHERE id = ?3",
+            params![name, updated_at, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn move_box(&self, id: &str, pile_x: f64, pile_y: f64, z_index: i64, updated_at: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE boxes SET pile_x = ?1, pile_y = ?2, z_index = ?3, updated_at = ?4 WHERE id = ?5",
+            params![pile_x, pile_y, z_index, updated_at, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn assign_cards_to_box(
+        &self,
+        card_ids: &[String],
+        box_id: Option<&str>,
+        entered_at: Option<i64>,
+        updated_at: i64,
+    ) -> Result<usize> {
+        let mut updated = 0usize;
+        for id in card_ids {
+            if let Ok(n) = self.conn.execute(
+                "UPDATE cards SET box_id = ?1, box_entered_at = ?2, updated_at = ?3 WHERE id = ?4",
+                params![box_id, entered_at, updated_at, id],
+            ) {
+                updated += n;
+            }
+        }
+        Ok(updated)
+    }
+
+    /// Dissolve a Box: release all contained cards back onto the drawer (preserving created_at) and delete the Box.
+    pub fn dissolve_box(&self, id: &str, updated_at: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE cards SET box_id = NULL, box_entered_at = NULL, updated_at = ?1 WHERE box_id = ?2",
+            params![updated_at, id],
+        )?;
+        self.conn.execute("DELETE FROM boxes WHERE id = ?1", params![id])?;
         Ok(())
     }
 

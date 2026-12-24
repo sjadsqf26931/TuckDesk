@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   CardPayload,
+  DrawerBox,
   DrawerCard,
   EdgeSide,
   ScreenRectPx,
@@ -316,6 +317,67 @@ export async function ipcSetDrawerSkin(skin: DrawerSkinId): Promise<DrawerSkinId
   return invoke<DrawerSkinId>("set_drawer_skin", { skin });
 }
 
+export interface WorkspaceInfo {
+  id: string;
+  name: string;
+  sort_order: number;
+  created_at: number;
+}
+
+export async function ipcListWorkspaces(): Promise<WorkspaceInfo[]> {
+  if (!isTauriRuntime()) {
+    return [{ id: "default", name: "默认工作区", sort_order: 0, created_at: 0 }];
+  }
+  return invoke<WorkspaceInfo[]>("list_workspaces");
+}
+
+export async function ipcGetActiveWorkspace(): Promise<string> {
+  if (!isTauriRuntime()) return "default";
+  return invoke<string>("get_active_workspace");
+}
+
+export async function ipcSetActiveWorkspace(workspaceId: string): Promise<string> {
+  if (!isTauriRuntime()) return workspaceId;
+  return invoke<string>("set_active_workspace", { workspaceId });
+}
+
+export async function ipcCreateWorkspace(name: string): Promise<WorkspaceInfo> {
+  if (!isTauriRuntime()) {
+    return {
+      id: `ws-${Date.now()}`,
+      name,
+      sort_order: 1,
+      created_at: Date.now(),
+    };
+  }
+  return invoke<WorkspaceInfo>("create_workspace", { name });
+}
+
+export async function ipcRenameWorkspace(id: string, name: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("rename_workspace", { id, name });
+}
+
+export async function ipcDeleteWorkspace(id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("delete_workspace", { id });
+}
+
+export async function ipcMoveCardsToWorkspace(
+  cardIds: string[],
+  workspaceId: string,
+): Promise<number> {
+  if (!isTauriRuntime() || cardIds.length === 0) return 0;
+  return invoke<number>("move_cards_to_workspace", { cardIds, workspaceId });
+}
+
+export async function ipcRestoreWorkspaceWindows(
+  workspaceId: string,
+): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>("restore_workspace_windows", { workspaceId });
+}
+
 export async function ipcSetManualSilent(silent: boolean): Promise<boolean> {
   if (!isTauriRuntime()) return silent;
   return invoke<boolean>("set_manual_silent", { silent });
@@ -471,6 +533,61 @@ export async function ipcSetOnboardingState(stateJson: string): Promise<void> {
 export async function ipcResetOnboardingState(): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("reset_onboarding_state");
+}
+
+export async function ipcListBoxes(): Promise<DrawerBox[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<DrawerBox[]>("list_boxes");
+}
+
+export async function ipcCreateBox(
+  name: string,
+  pileX: number,
+  pileY: number,
+  zIndex: number,
+  cardIds: string[],
+): Promise<DrawerBox | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<DrawerBox>("create_box", {
+    name,
+    pileX,
+    pileY,
+    zIndex,
+    cardIds,
+  });
+}
+
+export async function ipcRenameBox(id: string, name: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("rename_box", { id, name });
+}
+
+export async function ipcMoveBox(
+  id: string,
+  pileX: number,
+  pileY: number,
+  zIndex: number,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("move_box", { id, pileX, pileY, zIndex });
+}
+
+export async function ipcAssignCardsToBox(
+  cardIds: string[],
+  boxId: string | null,
+): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>("assign_cards_to_box", { cardIds, boxId });
+}
+
+export async function ipcDissolveBox(id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("dissolve_box", { id });
+}
+
+export async function ipcRestoreBoxWindows(boxId: string): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>("restore_box_windows", { boxId });
 }
 
 export async function onTauriEvent<T>(

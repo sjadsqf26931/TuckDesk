@@ -56,6 +56,7 @@ import {
   ipcResetDataDir,
   ipcResetShortcuts,
   ipcResizeDrawerByCursor,
+  ipcRestoreBoxWindows,
   ipcRetryImageDownload,
   ipcRevealFileLink,
   ipcSetAutoOpenOnStash,
@@ -101,6 +102,8 @@ import {
   type DateFilterMode,
 } from "./DateHeatmapPopover";
 import { PileCard } from "./PileCard";
+import { BoxCard } from "./BoxCard";
+import { BoxOpenModal } from "./BoxOpenModal";
 import { HelpCenterModal, OnboardingChecklistPill } from "./HelpCenterModal";
 import { OnboardingOverlay } from "./OnboardingOverlay";
 import { CURRENT_HOTSPOTS } from "@/lib/helpRegistry";
@@ -203,6 +206,7 @@ export function DrawerApp() {
   const {
     side,
     cards,
+    boxes,
     isSilent,
     activeFilter,
     hydrateFromBackend,
@@ -217,6 +221,13 @@ export function DrawerApp() {
     transformCardInPile,
     resizeNoteInPile,
     tidyPile,
+    bringBoxToFront,
+    moveBoxInPile,
+    createBoxFromCards,
+    addCardsToBox,
+    removeCardFromBox,
+    renameBox,
+    dissolveBox,
     toggleStar,
     togglePinToDesktop,
     updateNoteCard,
@@ -235,6 +246,18 @@ export function DrawerApp() {
   const [drawerSkin, setDrawerSkin] = useState<DrawerSkinId>(() =>
     loadCachedDrawerSkin(),
   );
+  const [openBoxId, setOpenBoxId] = useState<string | null>(null);
+  const [noteTargetBoxId, setNoteTargetBoxId] = useState<string | null>(null);
+  const [armedMergeTarget, setArmedMergeTarget] = useState<{
+    kind: "card" | "box";
+    id: string;
+  } | null>(null);
+  const armedMergeRef = useRef<{ kind: "card" | "box"; id: string } | null>(null);
+  const dwellHoverRef = useRef<{
+    kind: "card" | "box";
+    id: string;
+    timer: number;
+  } | null>(null);
   const [isFloorSwiping, setIsFloorSwiping] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -374,7 +397,7 @@ export function DrawerApp() {
     };
   }, [updateOnboarding]);
 
-  // Hydrate persisted drawer skin from SQLite on mount
+  // Hydrate persisted drawer skin & box events on mount
   useEffect(() => {
     void ipcGetDrawerSkin()
       .then((skin) => {
@@ -383,7 +406,17 @@ export function DrawerApp() {
         cacheDrawerSkin(normalized);
       })
       .catch(() => {});
-  }, []);
+
+    let unlistenBoxes: (() => void) | null = null;
+    void onTauriEvent("sidetray://boxes-changed", () => {
+      void hydrateFromBackend();
+    }).then((fn) => {
+      unlistenBoxes = fn;
+    });
+    return () => {
+      unlistenBoxes?.();
+    };
+  }, [hydrateFromBackend]);
 
   // Stage 1 interactive drop detection & Stage 2 contextual on-demand hints
   useEffect(() => {
@@ -562,6 +595,21 @@ export function DrawerApp() {
     void Promise.all([
       onTauriEvent<DrawerCard>("sidetray://card-stashed", (card) => {
         receiveStashedCard(card);
+        if (card.box_id) {
+          const boxName = useDrawerStore
+            .getState()
+            .boxes.find((b) => b.id === card.box_id)?.name;
+          if (boxName) {
+            setCopyToast(`已自动归回盒子「${boxName}」`);
+            if (copyToastTimerRef.current !== null) {
+              window.clearTimeout(copyToastTimerRef.current);
+            }
+            copyToastTimerRef.current = window.setTimeout(() => {
+              copyToastTimerRef.current = null;
+              setCopyToast(null);
+            }, 2000);
+          }
+        }
       }),
       onTauriEvent<EdgeSide>("sidetray://dock-side-changed", (nextSide) => {
         setSide(nextSide);
@@ -909,7 +957,176 @@ export function DrawerApp() {
     [hydrateFromBackend, showCopyToast],
   );
 
-  const drawerCards = cards.filter((c) => c.location === "drawer");
+  const drawerCards = cards.filter(
+    (c) => c.location === "drawer" && !c.box_id,
+  );
+
+  const clearMergeDwell = useCallback(() => {
+    if (dwellHoverRef.current !== null) {
+      window.clearTimeout(dwellHoverRef.current.timer);
+      dwellHoverRef.current = null;
+    }
+    if (armedMergeRef.current !== null) {
+      armedMergeRef.current = null;
+      setArmedMergeTarget(null);
+    }
+  }, []);
+
+  const handleDragOverlapMove = useCallback(
+    (draggedCardId: string, clientX: number, clientY: number) => {
+      const container = pileRef.current;
+      if (!container) return;
+
+      // 1. Check existing Boxes first (higher priority)
+      let hit: { kind: "card" | "box"; id: string } | null = null;
+      const boxEls = container.querySelectorAll<HTMLElement>("[data-box-id]");
+      for (const el of boxEls) {
+        const r = el.getBoundingClientRect();
+        if (
+          clientX >= r.left &&
+          clientX <= r.right &&
+          clientY >= r.top &&
+          clientY <= r.bottom
+        ) {
+          const bid = el.getAttribute("data-box-id");
+          if (bid) {
+            hit = { kind: "box", id: bid };
+            break;
+          }
+        }
+      }
+
+      // 2. Otherwise check loose cards for card-on-card Box creation
+      if (!hit) {
+        const cardEls = container.querySelectorAll<HTMLElement>("[data-card-id]");
+        let bestZ = -Infinity;
+        for (const el of cardEls) {
+          const cid = el.getAttribute("data-card-id");
+          if (!cid || cid === draggedCardId) continue;
+          const r = el.getBoundingClientRect();
+          if (
+            clientX >= r.left + 8 &&
+            clientX <= r.right - 8 &&
+            clientY >= r.top + 8 &&
+            clientY <= r.bottom - 8
+          ) {
+            const z = Number(el.style.zIndex || "0");
+            if (z >= bestZ) {
+              bestZ = z;
+              hit = { kind: "card", id: cid };
+            }
+          }
+        }
+      }
+
+      if (!hit) {
+        clearMergeDwell();
+        return;
+      }
+
+      // Already armed on this exact target
+      if (
+        armedMergeRef.current &&
+        armedMergeRef.current.kind === hit.kind &&
+        armedMergeRef.current.id === hit.id
+      ) {
+        return;
+      }
+
+      // Already counting dwell on this exact target
+      if (
+        dwellHoverRef.current &&
+        dwellHoverRef.current.kind === hit.kind &&
+        dwellHoverRef.current.id === hit.id
+      ) {
+        return;
+      }
+
+      // Switching target: reset dwell timer
+      clearMergeDwell();
+      const target = hit;
+      const dwellMs = target.kind === "box" ? 360 : 520;
+      const timer = window.setTimeout(() => {
+        dwellHoverRef.current = null;
+        armedMergeRef.current = target;
+        setArmedMergeTarget(target);
+      }, dwellMs);
+      dwellHoverRef.current = { ...target, timer };
+    },
+    [clearMergeDwell],
+  );
+
+  const handleDragOverlapDrop = useCallback(
+    (draggedCardId: string): boolean => {
+      const armed = armedMergeRef.current;
+      clearMergeDwell();
+      if (!armed) return false;
+
+      if (armed.kind === "box") {
+        void addCardsToBox([draggedCardId], armed.id).then(() => {
+          const boxName =
+            useDrawerStore.getState().boxes.find((b) => b.id === armed.id)?.name ??
+            "盒子";
+          showCopyToast(`已放入「${boxName}」`);
+        });
+        return true;
+      }
+
+      // Card-on-card merge -> create a new Box at the target card's position
+      const targetCard = useDrawerStore
+        .getState()
+        .cards.find((c) => c.id === armed.id);
+      if (!targetCard) return false;
+      const px = Math.max(12, Math.round(targetCard.pile_x));
+      const py = Math.max(12, Math.round(targetCard.pile_y));
+      void createBoxFromCards([targetCard.id, draggedCardId], px, py, "新建盒子").then(
+        () => {
+          showCopyToast("已自动创建新盒子（单击打开，双击可改名）");
+        },
+      );
+      return true;
+    },
+    [addCardsToBox, clearMergeDwell, createBoxFromCards, showCopyToast],
+  );
+
+  const handleRestoreBoxWindows = useCallback(
+    async (boxId: string) => {
+      try {
+        const count = await ipcRestoreBoxWindows(boxId);
+        await hydrateFromBackend();
+        showCopyToast(
+          count > 0
+            ? `已一键恢复盒内 ${count} 个软件窗口`
+            : "该盒子内没有需要恢复的软件窗口",
+        );
+      } catch (err) {
+        showCopyToast(`恢复失败：${String(err)}`);
+      }
+    },
+    [hydrateFromBackend, showCopyToast],
+  );
+
+  const handleDissolveBox = useCallback(
+    (boxId: string) => {
+      void dissolveBox(boxId).then(() => {
+        if (openBoxId === boxId) setOpenBoxId(null);
+        showCopyToast("已解散盒子，内容已安全放回抽屉");
+      });
+    },
+    [dissolveBox, openBoxId, showCopyToast],
+  );
+
+  const handleRemoveCardFromBox = useCallback(
+    (cardId: string, dropX?: number, dropY?: number) => {
+      const box = boxes.find((b) => b.id === openBoxId);
+      const finalX = dropX ?? (box ? box.pile_x + 24 : 36);
+      const finalY = dropY ?? (box ? box.pile_y + 24 : 36);
+      void removeCardFromBox(cardId, finalX, finalY).then(() => {
+        showCopyToast("已移出盒子放回抽屉");
+      });
+    },
+    [boxes, openBoxId, removeCardFromBox, showCopyToast],
+  );
 
   const matchesDateFilter = (c: DrawerCard): boolean => {
     const isDatedCard =
@@ -1014,12 +1231,15 @@ export function DrawerApp() {
     addQuickNote(
       draftTitle.trim() || draftContent.trim().slice(0, 14),
       draftContent.trim(),
+      "default",
+      noteTargetBoxId,
     );
-    if (dateFilter !== "today") {
+    if (!noteTargetBoxId && dateFilter !== "today") {
       setDateFilter("today");
     }
     setDraftTitle("");
     setDraftContent("");
+    setNoteTargetBoxId(null);
     setNoteOpen(false);
   };
 
@@ -1061,9 +1281,12 @@ export function DrawerApp() {
   const handleCardDragStateChange = useCallback(
     (dragging: boolean, edge: boolean) => {
       setNearReleaseEdge(edge);
+      if (!dragging) {
+        clearMergeDwell();
+      }
       void ipcSetCardDragging(dragging);
     },
-    [],
+    [clearMergeDwell],
   );
 
   useEffect(() => {
@@ -1572,12 +1795,40 @@ export function DrawerApp() {
                 </div>
               )}
 
+              {dateFilter === "today" &&
+                boxes.map((box) => (
+                  <BoxCard
+                    key={box.id}
+                    box={box}
+                    items={cards.filter(
+                      (c) => c.location === "drawer" && c.box_id === box.id,
+                    )}
+                    isDropTarget={
+                      armedMergeTarget?.kind === "box" &&
+                      armedMergeTarget.id === box.id
+                    }
+                    onOpen={(bid) => setOpenBoxId(bid)}
+                    onBringToFront={bringBoxToFront}
+                    onMove={moveBoxInPile}
+                    onRename={(bid, name) => void renameBox(bid, name)}
+                    onDissolve={handleDissolveBox}
+                    onRestoreWindows={(bid) => void handleRestoreBoxWindows(bid)}
+                    onDragStateChange={(d) => void ipcSetCardDragging(d)}
+                  />
+                ))}
+
               {visibleCards.map((card) => (
                 <PileCard
                   key={card.id}
                   card={card}
                   side={side}
                   containerRef={pileRef}
+                  isMergeTarget={
+                    armedMergeTarget?.kind === "card" &&
+                    armedMergeTarget.id === card.id
+                  }
+                  onDragOverlapMove={handleDragOverlapMove}
+                  onDragOverlapDrop={handleDragOverlapDrop}
                   onBringToFront={bringToFront}
                   onMove={moveCardInPile}
                   onTransform={transformCardInPile}
@@ -1620,6 +1871,54 @@ export function DrawerApp() {
                   onRemove={removeCard}
                 />
               ))}
+
+              {openBoxId &&
+                (() => {
+                  const activeBox = boxes.find((b) => b.id === openBoxId);
+                  if (!activeBox) return null;
+                  return (
+                    <BoxOpenModal
+                      box={activeBox}
+                      items={cards.filter(
+                        (c) =>
+                          c.location === "drawer" && c.box_id === activeBox.id,
+                      )}
+                      side={side}
+                      floorRef={pileRef}
+                      missingFileIds={missingFileIds}
+                      exemptExes={ecoSettings.exempt_exes}
+                      onClose={() => setOpenBoxId(null)}
+                      onTidyBox={(w, h, ids) => tidyPile(w, h, ids, false)}
+                      onCreateNoteInBox={(bid) => {
+                        setNoteTargetBoxId(bid);
+                        setNoteOpen(true);
+                      }}
+                      onRemoveCardFromBox={handleRemoveCardFromBox}
+                      onBringToFront={bringToFront}
+                      onMoveCard={moveCardInPile}
+                      onTransformCard={transformCardInPile}
+                      onResizeNote={resizeNoteInPile}
+                      onDragStateChange={handleCardDragStateChange}
+                      onReleaseToDesktop={handleReleaseToDesktop}
+                      onUpdateNote={updateNoteCard}
+                      onExportNote={handleExportNote}
+                      onCopyImage={handleCopyCardImage}
+                      onSelectCard={handleSelectCard}
+                      onHoverCard={handleHoverCard}
+                      onOpenFile={handleOpenFile}
+                      onRevealFile={handleRevealFile}
+                      onOpenUrl={handleOpenUrl}
+                      onRetryImageDownload={handleRetryImageDownload}
+                      onCancelImageDownload={handleCancelImageDownload}
+                      onOutboundDrag={handleOutboundDrag}
+                      onToggleEcoExempt={handleToggleEcoExemptCb}
+                      onTrimWorkingSet={handleTrimWorkingSetCb}
+                      onCloseWindow={handleCloseWindowCardCb}
+                      onToggleStar={toggleStar}
+                      onRemoveCard={removeCard}
+                    />
+                  );
+                })()}
 
               {/* 4 Immersive Turned-Oak Elastic Wooden Marbles blending naturally with the drawer */}
               <div className="absolute right-4 bottom-4 z-[9995] flex items-center gap-2.5">
@@ -1699,18 +1998,22 @@ export function DrawerApp() {
 
                 <ElasticOrb
                   label="单击：新建便签 / 导入文件"
-                  onActivate={() => setNoteOpen(true)}
+                  onActivate={() => {
+                    setNoteTargetBoxId(null);
+                    setNoteOpen(true);
+                  }}
                 >
                   <Plus className="h-4 w-4" />
                 </ElasticOrb>
 
                 <ElasticOrb
-                  label="单击：整理卡片（归位到当前可见抽屉范围）"
+                  label="单击：整理卡片与盒子（归位到当前可见抽屉范围）"
                   onActivate={() =>
                     tidyPile(
                       pileRef.current?.clientWidth ?? 480,
                       pileRef.current?.clientHeight ?? 680,
                       new Set(visibleCards.map((c) => c.id)),
+                      dateFilter === "today",
                     )
                   }
                 >
@@ -1748,26 +2051,34 @@ export function DrawerApp() {
       </div>
 
       {/* Minimal Note Creator Modal */}
-      <Dialog.Root open={noteOpen} onOpenChange={setNoteOpen}>
+      <Dialog.Root
+        open={noteOpen}
+        onOpenChange={(open) => {
+          setNoteOpen(open);
+          if (!open) setNoteTargetBoxId(null);
+        }}
+      >
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-[10000] bg-stone-950/25" />
           <Dialog.Content className="fixed top-1/2 left-1/2 z-[10001] w-[310px] -translate-x-1/2 -translate-y-1/2 rounded-md border border-[#c9b293] bg-[#fdfaf4] p-4 shadow-2xl outline-none">
             <div className="mb-3 flex items-center justify-between">
               <Dialog.Title className="text-sm font-semibold text-stone-800">
-                新建便签 / 导入文件
+                {noteTargetBoxId ? "在盒子内新建永久便签" : "新建便签 / 导入文件"}
               </Dialog.Title>
               <Dialog.Close className="rounded p-1 text-stone-400 hover:bg-stone-200/60 hover:text-stone-700">
                 <X className="h-4 w-4" />
               </Dialog.Close>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleImportFileLinks()}
-              className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#c7b08e] bg-[#f7f0e4] px-3 py-2 text-xs font-medium text-stone-800 transition-colors hover:border-amber-700 hover:bg-[#f0e5d2]"
-            >
-              <FilePlus2 className="h-3.5 w-3.5 text-amber-800" />
-              选择文件 / 快捷方式放入抽屉（或直接 Ctrl+V 粘贴）
-            </button>
+            {!noteTargetBoxId && (
+              <button
+                type="button"
+                onClick={() => void handleImportFileLinks()}
+                className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#c7b08e] bg-[#f7f0e4] px-3 py-2 text-xs font-medium text-stone-800 transition-colors hover:border-amber-700 hover:bg-[#f0e5d2]"
+              >
+                <FilePlus2 className="h-3.5 w-3.5 text-amber-800" />
+                选择文件 / 快捷方式放入抽屉（或直接 Ctrl+V 粘贴）
+              </button>
+            )}
             <input
               type="text"
               value={draftTitle}

@@ -2,10 +2,10 @@
 
 # 🗄️ TuckDesk
 
-### Un cajón físico escondido en el borde de tu pantalla de Windows: guarda cualquier cosa y sácala tal como estaba
+### Un cajón físico oculto en el borde de tu pantalla Windows — guarda cualquier cosa y sácala exactamente como estaba
 
-**Archivos · imágenes web · enlaces · capturas de pantalla · notas adhesivas · incluso ventanas enteras de aplicaciones.**
-**Arrástralos al borde de la pantalla para guardarlos; sácalos y todo vuelve a su sitio.**
+**Ventanas de apps · archivos locales · imágenes web y GIFs · enlaces · capturas · notas.**
+**Arrastra al borde para guardar, agrupa en Cajas (Box) y restaura todo en su posición original.**
 
 <p>
   <a href="../README.md">简体中文</a> ·
@@ -25,20 +25,20 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=flat-square&logo=windows" alt="Windows" />
   <img src="https://img.shields.io/badge/Tauri-v2-FFC131?style=flat-square&logo=tauri&logoColor=black" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-MSVC%20Static-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Rust" />
-  <img src="https://img.shields.io/badge/Portable-Un%20solo%20archivo%2C%20sin%20instalaci%C3%B3n-2ea44f?style=flat-square" alt="Portable" />
+  <img src="https://img.shields.io/badge/Portable-Archivo%20único%2C%20sin%20instalación-2ea44f?style=flat-square" alt="Portable" />
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square" alt="License: MIT" /></a>
 </p>
 
 <p>
-  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Descargar la última versión (exe de un solo archivo, sin instalación)</strong></a>
+  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Descargar v1.0.0 (exe único, sin instalación)</strong></a>
 </p>
 
 <p>
-<img src="./%E6%A1%8C%E9%9D%A2%E5%9B%BE%E6%A0%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Guardar iconos del escritorio" />
-<br/><sub>Guardar iconos del escritorio</sub>
+<img src="./%E6%A1%8C%E9%9D%A2%E5%9B%BE%E6%A0%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Guardar iconos" />
+<br/><sub>Guardar archivos e iconos</sub>
 <br/><br/>
-<img src="./%E6%A1%8C%E9%9D%A2%E7%AA%97%E5%8F%A3%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Guardar ventanas de aplicaciones" />
-<br/><sub>Guardar ventanas de aplicaciones</sub>
+<img src="./%E6%A1%8C%E9%9D%A2%E7%AA%97%E5%8F%A3%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Guardar ventanas" />
+<br/><sub>Guardar ventanas</sub>
 <br/><br/>
 <img src="./%E7%BD%91%E9%A1%B5%E5%9B%BE%E7%89%87%E6%94%B6%E7%BA%B3demo.gif" width="720" alt="Guardar imágenes web" />
 <br/><sub>Guardar imágenes web</sub>
@@ -48,164 +48,51 @@
 
 ---
 
-## 🤔 ¿Qué problema resuelve?
+## ✨ Funciones principales
 
-El escritorio se desordena y la barra de tareas se llena:
+### 📦 Sistema de Cajas espaciales Box (Nuevo en v1.0.0)
 
-- Los archivos temporales, las imágenes web y los enlaces son molestos de archivar, y fáciles de perder al cerrar la pestaña.
-- Hay una docena de ventanas abiertas, usas dos o tres, y el resto consume RAM y espacio en la barra de tareas en segundo plano.
-- Quieres una captura de pantalla fijada en el escritorio como referencia, sin abrir un visor de imágenes pesado.
-- Las aplicaciones de notas adhesivas son demasiado pesadas o tapan lo que hay debajo.
+Agrupa ventanas, archivos, capturas y notas de una misma tarea igual que carpetas en un teléfono:
 
-**TuckDesk mete las cuatro tareas en un solo cajón.** Se acopla al borde izquierdo o derecho de la pantalla como un cajón realista de roble claro, completamente invisible hasta que golpeas el borde con el ratón (o pulsas `Alt + Q`). Empújalo de vuelta y tu escritorio queda limpio otra vez.
+- **Superponer para crear**: mantén una tarjeta ~`0,5s` sobre otra y suelta para crear un **Box** automáticamente; suelta sobre un Box existente para meterla dentro.
+- **Caja cuadrada abierta**: cerrada muestra un cuadrado fijo al 125 % adaptado al tema activo — tercio superior para el nombre (doble clic para renombrar), dos tercios inferiores con 4 iconos por fila (`···` si hay más).
+- **Interior con zoom y desplazamiento**: haz clic para abrir un lienzo cuadrado adaptativo. Arrastra el fondo para mover, rueda del ratón para hacer zoom (`45%`–`180%`, doble clic para restablecer). Botones minimalistas fijos en la esquina inferior derecha.
+- **Salida de doble zona y memoria de retorno**: arrastra fuera del marco para volver al cajón; arrastra hasta el borde exterior del cajón para abrir/restaurar directamente en el escritorio. Las ventanas recuerdan su `HWND + PID` exacto (distinguiendo incluso varias ventanas del Explorador) y regresan automáticamente a su Box al volver a guardarlas; al cerrar la ventana se limpia el vínculo.
+- **Notas persistentes en Box**: las notas dentro de un Box no se ocultan al cambiar de día; al sacarlas al escritorio o cajón conservan su fecha original de creación.
 
----
+### 🧲 Arrastrar y soltar OLE universal & GIF/WebP animados
 
-## ✨ Aspectos destacados
+- **Archivos locales**: Windows OLE nativo (`IDropTarget` / `IDataObject`) — solo guarda referencias de ruta sin copiar archivos pesados; arrastra hacia afuera para enviar a cualquier app.
+- **Imágenes web en todos los formatos y animaciones nativas (hasta 50 MB)**: decodificador de 3 niveles (`resvg` SVG + Rust `image` + Windows WIC) para PNG, JPEG, WebP, GIF, SVG, AVIF, HEIC. **GIFs y WebP animados se reproducen nativamente**.
+- **Portapapeles inteligente**: `Ctrl + V` en espacio vacío detecta imágenes, enlaces, texto y archivos.
 
-### 🧲 Arrastrar y soltar universal (nuevo en v0.3.0)
+### 🪟 Guardado de ventanas, restauración exacta y EcoQoS
 
-Un auténtico «arrastra cualquier cosa dentro, arrastra cualquier cosa fuera», construido sobre el drag-and-drop OLE nativo de Windows, no una imitación en web-view:
+- `Alt + Shift + S` o arrastrar la barra de título al borde guarda la ventana con su icono nativo; arrastrar fuera o doble clic **la restaura en su posición y tamaño exactos**.
+- **Eficiencia EcoQoS**: reduce automáticamente el consumo en segundo plano (Docker / WSL protegidos); autolimpieza de ventanas cerradas y cierre directo desde el menú contextual.
 
-- **Archivos locales / iconos del escritorio**: suéltalos sobre la baliza de borde «Guardar archivo» o directamente dentro del cajón. Solo se guarda una referencia a la ruta, sin copias de archivos grandes; arrastra una tarjeta fuera para enviarla a WeChat o a cualquier aplicación externa.
-- **Imágenes web / SVG**: arrástralas directamente desde Chrome / Edge. Aparece un marcador al instante, la imagen se descarga de forma asíncrona en segundo plano y se ajusta a su proporción natural. Mantén `Shift` al arrastrar fuera para enviar el archivo original. Clic derecho para reintentar, abrir la página de origen o copiar la imagen.
-- **Portapapeles**: pulsa `Ctrl + V` en un espacio vacío del cajón: las imágenes, los enlaces, el texto plano y los archivos copiados se detectan automáticamente.
+### 📸 Capturas anotadas y 📝 Notas al 30 % con clic transparente
 
-### 🪟 Guardar ventanas con restauración en su sitio
+- `Alt + Shift + A` con ajuste automático a ventanas, herramientas de anotación y copia automática al portapapeles.
+- Notas con tareas anidadas, protección contra escritura accidental al arrastrar y exportación `.md` / `.txt`; fijadas en el escritorio **se atenúan al 30 % y dejan pasar los clics** tras 2 s (doble clic para activar).
 
-- Apunta a cualquier ventana de aplicación y pulsa `Alt + Shift + S`, o arrastra su barra de título a la baliza de borde «Guardar ventana»: la ventana se convierte en una tarjeta-captura en el cajón y la ventana real se oculta.
-- Arrastra la tarjeta fuera (o haz doble clic) y la ventana **vuelve exactamente a su posición y tamaño originales**.
-- **Eficiencia suave en segundo plano**: las ventanas guardadas reciben EcoQoS + prioridad de memoria por debajo de lo normal automáticamente (Docker / WSL están protegidos de la limitación) y vuelven a plena velocidad al restaurarse. Guardado significa ahorrar recursos de verdad, no solo ser invisible.
-- Restaura todo de una vez desde la bandeja o la esfera «restaurar todo»; las cachés de capturas huérfanas se limpian al salir o tras recuperarse de un fallo.
+### 🎨 9 temas sincronizados y física 60fps
 
-### 📸 Captura rápida y fijado en el escritorio
-
-- `Alt + Shift + A` para capturar: al pasar el ratón se ajusta a los bordes de la ventana, o arrastra una región libre.
-- Barra de anotaciones estilo WeChat: rectángulo, elipse, flecha, lápiz, mosaico de píxeles, 3 grosores de línea, deshacer con `Ctrl + Z`.
-- Elijas «guardar en el cajón», «fijar en el escritorio» o «copiar», una copia siempre llega a tu portapapeles.
-- Las capturas fijadas se escalan desde cualquier esquina y vuelven al cajón al pasar el ratón por encima.
-
-### 📝 Notas adhesivas con tareas anidadas
-
-- Bloques de texto libre y grupos de tareas con borde discontinuo se entrelazan libremente: inserta una tarea en el cursor con `+`, añade a cualquier grupo, doble clic para editar en el sitio, clic en la casilla para completar.
-- Arrastra una nota al escritorio: redimensionado en 8 direcciones, enrollado hasta la barra de título y, **tras 2 segundos lejos del ratón, se desvanece al 30 % de opacidad con clic a través** para no bloquear nunca la aplicación de debajo. Doble clic para despertarla.
-- Exporta a `.md` / `.txt` mediante el diálogo nativo de guardar de Windows.
-
-### 🗄️ Física de cajón de verdad
-
-- Golpea el borde acoplado dos veces con el ratón, o pulsa `Alt + Q`, y el cajón se desliza fuera; desliza la tabla vacía hacia el borde para empujarlo y cerrarlo.
-- Arrastra el tirador redondo negro para redimensionar entre `1/3` y `2/3` de la pantalla (se recuerda), acoplado a la izquierda o a la derecha.
-- Las tarjetas se pueden arrastrar, apilar y ordenar libremente; las tarjetas de ventana/imagen se escalan desde las esquinas (`100%`–`220%`) y giran 360° con arrastre derecho (`Shift` ajusta a 15°).
-- Doble clic en la esfera de cuadrícula para ordenar todo automáticamente en el área visible del cajón.
-
-### 🗓️ Mapa de calor de actividad y filtros
-
-- Un mapa de calor estilo GitHub: doble clic en la esfera de calendario y clic en cualquier día para revisar las notas e imágenes de ese día.
-- Filtros rápidos por categoría: Todo / Ventanas / Notas / Imágenes / Archivos.
-- Personaliza cada atajo y la ubicación de los datos en Ajustes; un clic limpia los accesos directos a archivos muertos.
-
-### 🎓 Amable con los principiantes
-
-- Una incorporación interactiva en 3 etapas: abrir el cajón, soltar un archivo, guardar una ventana, hacer una captura, arrastrar una imagen web: aprende haciendo.
-- Centro de ayuda integrado con puntos destacados de novedades no intrusivos; repite el tutorial cuando quieras.
-
-### 🪶 Arquitectura de baja interferencia
-
-- **Portable de un solo archivo**: Tauri v2 + Rust, runtime MSVC enlazado estáticamente, SQLite incluido. Descarga un `.exe`, doble clic y listo: sin instalador, sin dependencias, sin controladores.
-- **Sin controlador de kernel, sin inyección en procesos, sin hooks globales de bajo nivel de teclado/ratón** (`WH_KEYBOARD_LL` / `WH_MOUSE_LL`), minimizando conflictos con juegos y sistemas anti-trampas.
-- Bloqueo de instancia única + controles en la bandeja del sistema (abrir/cerrar, modo silencioso, cambiar lado de acople, restaurar todo, salir); inicio opcional al arrancar.
-- Cada versión incluye `SHA256SUMS.txt` para poder verificar las descargas.
+- **Roble nórdico · Nogal y latón · Acero industrial · Archivo de biblioteca · Crema francesa · Cyberpunk 2077 · Liquid Glass · Bauhaus · Madera tallada china** — cajón, tirador físico, tarjetas, Cajas y notas de escritorio cambian en sincronía.
+- Arrastre GPU 60fps, selección múltiple con `Ctrl`, botones de un solo clic y mapa de calor estilo GitHub.
+- **Ejecutable portable único**: Tauri v2 + Rust + SQLite, sin drivers de kernel ni hooks globales de bajo nivel (`WH_KEYBOARD_LL` / `WH_MOUSE_LL`), 100 % local.
 
 ---
 
-## ⌨️ Atajos y gestos
+## 📥 Descarga y compilación
 
-| Acción | Cómo |
-| :--- | :--- |
-| Abrir / cerrar el cajón | Golpea el borde acoplado dos veces, o `Alt + Q` |
-| Empujar el cajón para cerrarlo | Mantén el botón izquierdo en la tabla vacía y desliza hacia el borde |
-| Redimensionar el cajón (`1/3`–`2/3`) | Arrastra el tirador redondo negro |
-| Guardar la ventana bajo el cursor | `Alt + Shift + S`, o arrastra su barra de título a la baliza de borde |
-| Captura rápida | `Alt + Shift + A` |
-| Pegar-guardar (imagen / enlace / texto / archivo) | `Ctrl + V` en un espacio vacío del cajón |
-| Restaurar una ventana guardada en su sitio | Arrastra la tarjeta fuera del cajón, o haz doble clic en ella |
-| Enviar el archivo original de una imagen web | Mantén `Shift` mientras arrastras la tarjeta fuera |
-| Girar una tarjeta | Arrastre derecho (`Shift` ajusta a 15°) |
-| Ordenar tarjetas automáticamente | Doble clic en la esfera de cuadrícula |
-
-> Todos los atajos se pueden personalizar en Ajustes.
-
----
-
-## 📥 Descargar y usar
-
-1. Descarga el último `TuckDesk-vX.Y.Z-windows-x64.exe` desde [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest);
-2. Doble clic para ejecutar, sin instalación; la incorporación en 3 etapas te guía por lo básico;
-3. (Opcional) verifica la descarga con `SHA256SUMS.txt` en la misma página.
-
-> Requisitos: Windows 10 / 11 (x64). Todos los datos se quedan en local; no se sube nada.
-
----
-
-## 🆕 Registro de cambios
-
-### v0.3.0 — Arrastrar y soltar universal
-
-- 🧲 **Arrastrar y soltar universal**: archivos locales, iconos del escritorio, imágenes web (incl. SVG), enlaces y contenido del portapapeles: suéltalos en la baliza de borde o dentro del cajón; arrástralos fuera para enviarlos a WeChat/aplicaciones externas, arrastre con `Shift` para archivos originales.
-- 🖼️ **Tarjetas de imagen asíncronas**: descarga en segundo plano, marcador de carga, reintento si falla, abrir página de origen.
-- 🎓 **Incorporación en 3 etapas + Centro de ayuda** con lista de tareas interactiva y puntos destacados de novedades.
-- 🧹 **Ordenación automática limitada al área visible**: un clic ordena las tarjetas dentro del área visible actual del cajón.
-
-### v0.2.0 — Baliza y eficiencia
-
-- 🎈 **Baliza de guardado en el borde**: arrastrar una ventana/archivo al borde de la pantalla invoca los destinos «Guardar ventana / Guardar archivo»; suelta para guardar.
-- 🔋 **Eficiencia suave EcoQoS**: las ventanas guardadas bajan a modo de eficiencia + prioridad de memoria baja (Docker / WSL protegidos), plena velocidad al restaurar.
-- 🗓️ **Mapa de calor de actividad y filtros por categoría**; amplia mejora de rendimiento y UX.
-
-### v0.1.0 — Versión inicial
-
-- 🗄️ Interacción de cajón físico, guardado de ventanas con restauración en su sitio, tarjetas de nota/tarea anidadas, apilado/escalado/rotación libre de tarjetas, compilación portable de un solo archivo.
-
----
-
-## 🏗️ Pila tecnológica
-
-| Capa | Tecnología |
-| :--- | :--- |
-| Frontend | React 19 · TypeScript · Vite 6 · Tailwind CSS 4 · Radix UI · Zustand |
-| Backend | Tauri v2 · Rust · `windows-rs` (Win32 / OLE drag-and-drop / EcoQoS) · SQLite (`rusqlite` incluido) · captura `xcap` |
-| Versiones | GitHub Actions compila el exe portable de un solo archivo + sumas de comprobación SHA-256 |
-
-Decisiones de diseño deliberadas:
-
-- **Drag-and-drop OLE nativo** (`IDropTarget` / `IDataObject`) en lugar de simulación en WebView: eso es lo que te permite arrastrar imágenes desde un navegador y archivos hacia WeChat.
-- **Sin hooks globales de bajo nivel**: la detección del borde usa mensajes de ventana y sondeo de zonas calientes, lejos del territorio anti-trampas.
-- **Datos totalmente locales**: SQLite + almacenamiento blob local; sin cuenta, sin sincronización en la nube, sin telemetría.
-
----
-
-## 🔨 Compilar en local (Windows)
-
-Requisitos: Node.js 20+ con `pnpm`; Rust (`stable-x86_64-pc-windows-msvc`) y herramientas de compilación C++ de Visual Studio.
+Descarga `TuckDesk-v1.0.0-windows-x64.exe` en [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) (Windows 10/11 x64, portable, con `SHA256SUMS.txt`).
 
 ```powershell
-# Instalar dependencias del frontend
 pnpm install
-
-# Ejecutar en modo desarrollo
 pnpm tauri dev
-
-# Compilar el exe portable de un solo archivo (salida: dist-portable\SideTray.exe)
 pnpm build:portable
 ```
-
----
-
-## 🤝 Contribuir
-
-Los issues y PR son bienvenidos: para errores, incluye tu versión de Windows, pasos para reproducir y, si es posible, una grabación de pantalla; para ideas de funciones, abre primero un issue para hablar del caso de uso.
-
-Si TuckDesk ordenó tu escritorio, una ⭐ es el mejor ánimo para el autor.
 
 ## 📈 Star History
 
@@ -217,6 +104,6 @@ Si TuckDesk ordenó tu escritorio, una ⭐ es el mejor ánimo para el autor.
 
 <div align="center">
 
-**TuckDesk**: por muy desordenado que esté tu escritorio, está a un cajón de quedar limpio.
+**TuckDesk** — por muy desordenado que esté tu escritorio, el orden está a un cajón de distancia.
 
 </div>

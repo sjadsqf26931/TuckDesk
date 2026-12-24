@@ -1,9 +1,15 @@
 import { create } from "zustand";
-import type { CssRectDip, DrawerCard, DrawerFilter, EdgeSide } from "@/types/card";
+import type { CssRectDip, DrawerBox, DrawerCard, DrawerFilter, EdgeSide } from "@/types/card";
 import {
+  ipcAssignCardsToBox,
+  ipcCreateBox,
   ipcDeleteCard,
+  ipcDissolveBox,
+  ipcListBoxes,
   ipcListCards,
+  ipcMoveBox,
   ipcPinCardToDesktop,
+  ipcRenameBox,
   ipcRestoreAllWindows,
   ipcRestoreWindowCard,
   ipcUnpinCardToDrawer,
@@ -16,6 +22,7 @@ interface DrawerStore {
   isSilent: boolean;
   activeFilter: DrawerFilter;
   cards: DrawerCard[];
+  boxes: DrawerBox[];
   toast: string | null;
 
   hydrateFromBackend: () => Promise<void>;
@@ -24,8 +31,16 @@ interface DrawerStore {
   setActiveFilter: (filter: DrawerFilter) => void;
   setToast: (msg: string | null) => void;
 
-  addQuickNote: (title: string, content: string) => void;
-  addDroppedFiles: (files: { name: string; path: string; isDir?: boolean }[]) => void;
+  addQuickNote: (
+    title: string,
+    content: string,
+    workspaceId?: string,
+    boxId?: string | null,
+  ) => void;
+  addDroppedFiles: (
+    files: { name: string; path: string; isDir?: boolean }[],
+    workspaceId?: string,
+  ) => void;
   receiveStashedCard: (card: DrawerCard) => void;
   bringToFront: (id: string, persist?: boolean) => void;
   moveCardInPile: (id: string, x: number, y: number, persist: boolean) => void;
@@ -43,7 +58,29 @@ interface DrawerStore {
     height: number | null,
     persist: boolean,
   ) => void;
-  tidyPile: (viewportW: number, viewportH: number, visibleIds?: Set<string>) => void;
+  tidyPile: (
+    viewportW: number,
+    viewportH: number,
+    visibleIds?: Set<string>,
+    includeBoxes?: boolean,
+  ) => void;
+
+  bringBoxToFront: (id: string, persist?: boolean) => void;
+  moveBoxInPile: (id: string, x: number, y: number, persist: boolean) => void;
+  createBoxFromCards: (
+    cardIds: string[],
+    pileX: number,
+    pileY: number,
+    name?: string,
+  ) => Promise<DrawerBox | null>;
+  addCardsToBox: (cardIds: string[], boxId: string) => Promise<void>;
+  removeCardFromBox: (
+    cardId: string,
+    dropX?: number,
+    dropY?: number,
+  ) => Promise<void>;
+  renameBox: (id: string, name: string) => Promise<void>;
+  dissolveBox: (id: string) => Promise<void>;
 
   toggleStar: (id: string) => void;
   togglePinToDesktop: (id: string) => void;
@@ -66,6 +103,7 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
   isSilent: false,
   activeFilter: "all",
   cards: [],
+  boxes: [],
   toast: null,
 
   hydrateFromBackend: async () => {
@@ -77,14 +115,20 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
     try {
       do {
         hydratePending = false;
-        const persisted = await ipcListCards();
+        const [persisted, persistedBoxes] = await Promise.all([
+          ipcListCards(),
+          ipcListBoxes(),
+        ]);
         if (!persisted) continue;
 
         const currentById = new Map(get().cards.map((c) => [c.id, c]));
         set({
+          boxes: persistedBoxes,
           cards: persisted.map((c) => {
             const normalized: DrawerCard = {
               ...c,
+              box_id: c.box_id ?? null,
+              box_entered_at: c.box_entered_at ?? null,
               scale:
                 typeof c.scale === "number" && Number.isFinite(c.scale)
                   ? c.scale
@@ -96,6 +140,7 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
             if (
               existing &&
               existing.location === normalized.location &&
+              (existing.box_id ?? null) === (normalized.box_id ?? null) &&
               existing.payload.type === "pin_note" &&
               normalized.payload.type === "pin_note" &&
               (hasPendingSave || normalized.updated_at <= localTs)
@@ -124,6 +169,7 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
               existing &&
               existing.updated_at === normalized.updated_at &&
               existing.location === normalized.location &&
+              (existing.box_id ?? null) === (normalized.box_id ?? null) &&
               existing.pile_x === normalized.pile_x &&
               existing.pile_y === normalized.pile_y &&
               existing.z_index === normalized.z_index &&
@@ -153,7 +199,7 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
   setActiveFilter: (activeFilter) => set({ activeFilter }),
   setToast: (toast) => set({ toast }),
 
-  addQuickNote: (title, content) =>
+  addQuickNote: (title, content, workspaceId = "default", boxId = null) =>
     set((state) => {
       const ts = Date.now();
       const maxZ = state.cards.reduce((m, c) => Math.max(m, c.z_index), 1);
@@ -163,12 +209,14 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
         title: title.trim() || "临时便签",
         kind: "pin",
         location: "drawer",
-        workspace_id: "default",
+        workspace_id: workspaceId || "default",
+        box_id: boxId ?? null,
+        box_entered_at: boxId ? ts : null,
         sort_order: 0,
         pile_x: 24 + offset * 20,
         pile_y: 28 + offset * 32,
         z_index: maxZ + 1,
-        rotation: (offset - 2.5) * 0.9,
+        rotation: boxId ? 0 : (offset - 2.5) * 0.9,
         scale: 1,
         created_at: ts,
         updated_at: ts,
@@ -187,7 +235,7 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
       return { cards: [...state.cards, next] };
     }),
 
-  addDroppedFiles: (files) =>
+  addDroppedFiles: (files, workspaceId = "default") =>
     set((state) => {
       const ts = Date.now();
       let maxZ = state.cards.reduce((m, c) => Math.max(m, c.z_index), 1);
@@ -199,7 +247,7 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
           title: file.name,
           kind: "drop",
           location: "drawer",
-          workspace_id: "default",
+          workspace_id: workspaceId || "default",
           sort_order: i,
           pile_x: 30 + offset * 18,
           pile_y: 40 + offset * 34,
@@ -318,15 +366,15 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
       return { cards };
     }),
 
-  tidyPile: (viewportW, viewportH, visibleIds) =>
+  tidyPile: (viewportW, viewportH, visibleIds, includeBoxes = false) =>
     set((state) => {
       const pad = 16;
       const gap = 14;
-      const bottomReserve = 76;
-      const safeW = Math.max(300, Math.round(viewportW || 480));
-      const safeH = Math.max(280, Math.round(viewportH || 680));
-      const usableW = Math.max(264, safeW - pad * 2);
-      const usableH = Math.max(200, safeH - pad - bottomReserve);
+      const bottomReserve = includeBoxes ? 76 : 20;
+      const safeW = Math.max(280, Math.round(viewportW || 480));
+      const safeH = Math.max(240, Math.round(viewportH || 680));
+      const usableW = Math.max(240, safeW - pad * 2);
+      const usableH = Math.max(180, safeH - pad - bottomReserve);
 
       const estimateCardSize = (c: DrawerCard): { w: number; h: number } => {
         switch (c.payload.type) {
@@ -353,35 +401,42 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
         }
       };
 
-      const targetIndices: number[] = [];
+      type LayoutItem =
+        | { kind: "box"; idx: number; w: number; h: number }
+        | { kind: "card"; idx: number; w: number; h: number };
+
+      const items: LayoutItem[] = [];
+      if (includeBoxes) {
+        state.boxes.forEach((_, idx) => {
+          items.push({ kind: "box", idx, w: 220, h: 220 });
+        });
+      }
       state.cards.forEach((c, idx) => {
         if (c.location === "drawer" && (!visibleIds || visibleIds.has(c.id))) {
-          targetIndices.push(idx);
+          const { w, h } = estimateCardSize(c);
+          items.push({ kind: "card", idx, w, h });
         }
       });
 
-      if (targetIndices.length === 0) return state;
+      if (items.length === 0) return state;
 
-      // Pass 1: natural row-wrapping flow inside usableW
-      type Placed = { idx: number; x: number; y: number; w: number; h: number };
+      type Placed = LayoutItem & { x: number; y: number };
       const placed: Placed[] = [];
       let curX = pad;
       let curY = pad;
       let rowH = 0;
 
-      for (const idx of targetIndices) {
-        const { w, h } = estimateCardSize(state.cards[idx]);
-        if (curX > pad && curX + w > pad + usableW) {
+      for (const item of items) {
+        if (curX > pad && curX + item.w > pad + usableW) {
           curX = pad;
           curY += rowH + gap;
           rowH = 0;
         }
-        placed.push({ idx, x: curX, y: curY, w, h });
-        curX += w + gap;
-        rowH = Math.max(rowH, h);
+        placed.push({ ...item, x: curX, y: curY });
+        curX += item.w + gap;
+        rowH = Math.max(rowH, item.h);
       }
 
-      // Pass 2: if total height exceeds visible drawer height, compress Y proportionally so every card stays inside
       const maxBottom = placed.reduce((m, p) => Math.max(m, p.y + p.h), pad);
       const maxTop = placed.reduce((m, p) => Math.max(m, p.y), pad);
       const overflowY = maxBottom - (pad + usableH);
@@ -390,18 +445,38 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
           ? Math.max(0.18, (usableH - Math.min(rowH, usableH * 0.6)) / Math.max(1, maxTop - pad))
           : 1;
 
-      const layoutMap = new Map<number, { x: number; y: number; z: number }>();
+      const cardLayoutMap = new Map<number, { x: number; y: number; z: number }>();
+      const boxLayoutMap = new Map<number, { x: number; y: number; z: number }>();
       placed.forEach((p, order) => {
         const rawY = pad + (p.y - pad) * compressRatio;
         const maxAllowedX = Math.max(pad, safeW - p.w - pad);
         const maxAllowedY = Math.max(pad, safeH - p.h - bottomReserve);
         const clampedX = Math.round(Math.min(maxAllowedX, Math.max(pad, p.x)));
         const clampedY = Math.round(Math.min(maxAllowedY, Math.max(pad, rawY)));
-        layoutMap.set(p.idx, { x: clampedX, y: clampedY, z: order + 1 });
+        if (p.kind === "box") {
+          boxLayoutMap.set(p.idx, { x: clampedX, y: clampedY, z: order + 1 });
+        } else {
+          cardLayoutMap.set(p.idx, { x: clampedX, y: clampedY, z: order + 1 });
+        }
+      });
+
+      const now = Date.now();
+      const boxes = state.boxes.map((b, idx) => {
+        const pos = boxLayoutMap.get(idx);
+        if (!pos) return b;
+        const updated: DrawerBox = {
+          ...b,
+          pile_x: pos.x,
+          pile_y: pos.y,
+          z_index: pos.z,
+          updated_at: now,
+        };
+        void ipcMoveBox(updated.id, updated.pile_x, updated.pile_y, updated.z_index);
+        return updated;
       });
 
       const cards = state.cards.map((c, idx) => {
-        const pos = layoutMap.get(idx);
+        const pos = cardLayoutMap.get(idx);
         if (!pos) return c;
         const updated: DrawerCard = {
           ...c,
@@ -411,7 +486,7 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
           scale: 1,
           z_index: pos.z,
           justArrived: false,
-          updated_at: Date.now(),
+          updated_at: now,
           payload:
             c.payload.type === "pin_note"
               ? { ...c.payload, drawer_width: null, drawer_height: null }
@@ -420,8 +495,180 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
         void ipcUpsertCard(updated);
         return updated;
       });
-      return { cards };
+      return { cards, boxes };
     }),
+
+  bringBoxToFront: (id, persist = false) =>
+    set((state) => {
+      const maxCardZ = state.cards.reduce((m, c) => Math.max(m, c.z_index), 1);
+      const maxBoxZ = state.boxes.reduce((m, b) => Math.max(m, b.z_index), 1);
+      const nextZ = Math.max(maxCardZ, maxBoxZ) + 1;
+      const boxes = state.boxes.map((b) => {
+        if (b.id !== id) return b;
+        const updated = { ...b, z_index: nextZ };
+        if (persist) {
+          void ipcMoveBox(updated.id, updated.pile_x, updated.pile_y, updated.z_index);
+        }
+        return updated;
+      });
+      return { boxes };
+    }),
+
+  moveBoxInPile: (id, x, y, persist) =>
+    set((state) => {
+      const now = Date.now();
+      const boxes = state.boxes.map((b) => {
+        if (b.id !== id) return b;
+        const updated = { ...b, pile_x: x, pile_y: y, updated_at: now };
+        if (persist) {
+          void ipcMoveBox(updated.id, updated.pile_x, updated.pile_y, updated.z_index);
+        }
+        return updated;
+      });
+      return { boxes };
+    }),
+
+  createBoxFromCards: async (cardIds, pileX, pileY, name = "新建盒子") => {
+    const state = get();
+    const maxCardZ = state.cards.reduce((m, c) => Math.max(m, c.z_index), 1);
+    const maxBoxZ = state.boxes.reduce((m, b) => Math.max(m, b.z_index), 1);
+    const nextZ = Math.max(maxCardZ, maxBoxZ) + 1;
+    const created = await ipcCreateBox(name, pileX, pileY, nextZ, cardIds);
+    const now = Date.now();
+    const fallbackBox: DrawerBox = created ?? {
+      id: `box-${now}`,
+      name,
+      pile_x: pileX,
+      pile_y: pileY,
+      z_index: nextZ,
+      created_at: now,
+      updated_at: now,
+    };
+    const idSet = new Set(cardIds);
+    set((prev) => ({
+      boxes: prev.boxes.some((b) => b.id === fallbackBox.id)
+        ? prev.boxes
+        : [...prev.boxes, fallbackBox],
+      cards: prev.cards.map((c, i) =>
+        idSet.has(c.id)
+          ? {
+              ...c,
+              box_id: fallbackBox.id,
+              box_entered_at: now,
+              pile_x: 20 + (i % 2) * 160,
+              pile_y: 20 + Math.floor(i / 2) * 140,
+              rotation: 0,
+              scale: 1,
+              updated_at: now,
+            }
+          : c,
+      ),
+    }));
+    // Persist initial inner coordinates neatly
+    const after = get().cards.filter((c) => idSet.has(c.id));
+    for (const c of after) {
+      void ipcUpsertCard(c);
+    }
+    return fallbackBox;
+  },
+
+  addCardsToBox: async (cardIds, boxId) => {
+    if (cardIds.length === 0) return;
+    const now = Date.now();
+    await ipcAssignCardsToBox(cardIds, boxId);
+    const idSet = new Set(cardIds);
+    const existingCount = get().cards.filter((c) => c.box_id === boxId).length;
+    set((prev) => ({
+      cards: prev.cards.map((c) => {
+        if (!idSet.has(c.id)) return c;
+        const offset = existingCount % 5;
+        return {
+          ...c,
+          box_id: boxId,
+          box_entered_at: now,
+          pile_x: 20 + offset * 24,
+          pile_y: 20 + offset * 26,
+          rotation: 0,
+          updated_at: now,
+        };
+      }),
+    }));
+    const after = get().cards.filter((c) => idSet.has(c.id));
+    for (const c of after) {
+      void ipcUpsertCard(c);
+    }
+  },
+
+  removeCardFromBox: async (cardId, dropX, dropY) => {
+    const now = Date.now();
+    await ipcAssignCardsToBox([cardId], null);
+    const state = get();
+    const maxZ = Math.max(
+      state.cards.reduce((m, c) => Math.max(m, c.z_index), 1),
+      state.boxes.reduce((m, b) => Math.max(m, b.z_index), 1),
+    );
+    let updatedCard: DrawerCard | null = null;
+    set((prev) => ({
+      cards: prev.cards.map((c) => {
+        if (c.id !== cardId) return c;
+        const next: DrawerCard = {
+          ...c,
+          box_id: null,
+          box_entered_at: null,
+          pile_x: dropX ?? 36,
+          pile_y: dropY ?? 36,
+          z_index: maxZ + 1,
+          updated_at: now,
+        };
+        updatedCard = next;
+        return next;
+      }),
+    }));
+    if (updatedCard) {
+      void ipcUpsertCard(updatedCard);
+    }
+  },
+
+  renameBox: async (id, name) => {
+    const clean = name.trim();
+    if (!clean) return;
+    await ipcRenameBox(id, clean);
+    set((prev) => ({
+      boxes: prev.boxes.map((b) =>
+        b.id === id ? { ...b, name: clean, updated_at: Date.now() } : b,
+      ),
+    }));
+  },
+
+  dissolveBox: async (id) => {
+    const box = get().boxes.find((b) => b.id === id);
+    await ipcDissolveBox(id);
+    const now = Date.now();
+    const baseX = box?.pile_x ?? 32;
+    const baseY = box?.pile_y ?? 32;
+    let idx = 0;
+    const releasedCards: DrawerCard[] = [];
+    set((prev) => ({
+      boxes: prev.boxes.filter((b) => b.id !== id),
+      cards: prev.cards.map((c) => {
+        if (c.box_id !== id) return c;
+        const offset = idx++;
+        const next: DrawerCard = {
+          ...c,
+          box_id: null,
+          box_entered_at: null,
+          pile_x: baseX + (offset % 3) * 28,
+          pile_y: baseY + Math.floor(offset / 3) * 28,
+          updated_at: now,
+        };
+        releasedCards.push(next);
+        return next;
+      }),
+    }));
+    for (const c of releasedCards) {
+      void ipcUpsertCard(c);
+    }
+  },
 
   toggleStar: (id) =>
     set((state) => {
@@ -461,7 +708,13 @@ export const useDrawerStore = create<DrawerStore>((set, get) => ({
       const cards = state.cards.map((c) => {
         if (c.id !== id) return c;
         const nextLoc = c.location === "desktop" ? "drawer" : "desktop";
-        const updated: DrawerCard = { ...c, location: nextLoc, updated_at: Date.now() };
+        const updated: DrawerCard = {
+          ...c,
+          location: nextLoc,
+          box_id: nextLoc === "desktop" ? null : c.box_id,
+          box_entered_at: nextLoc === "desktop" ? null : c.box_entered_at,
+          updated_at: Date.now(),
+        };
         if (nextLoc === "desktop") {
           void ipcPinCardToDesktop(updated).catch((err) => {
             set({ toast: String(err) });

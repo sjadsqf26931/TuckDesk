@@ -4,8 +4,8 @@
 
 ### A physical drawer hiding at the edge of your Windows screen — tuck anything in, pull it back out exactly as it was
 
-**Files · web images · links · screenshots · sticky notes · even whole app windows.**
-**Drag them to the screen edge to stash; drag them back out and everything returns to its place.**
+**App windows · local files · web images & animated GIFs · links · screenshots · sticky notes.**
+**Drag them to the edge to stash, stack them together into Boxes, and pull them back out anytime.**
 
 <p>
   <a href="../README.md">简体中文</a> ·
@@ -30,7 +30,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Download the latest release (single-file exe, no install)</strong></a>
+  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Download v1.0.0 Release (single-file exe, no install)</strong></a>
 </p>
 
 <p>
@@ -52,150 +52,149 @@
 
 Desktops get messy and taskbars get crowded:
 
-- Temporary files, web images and links are annoying to file away — and easy to lose when you close the tab.
-- A dozen app windows are open, you use two or three, and the rest eat RAM and taskbar space in the background.
-- You want a screenshot pinned on your desktop for reference, without opening a bloated image viewer.
-- Sticky-note apps are either too heavy or block whatever is underneath them.
+- Temporary files, web images/GIFs and links are annoying to file away — and easy to lose when you close a tab.
+- A dozen app windows are open while you only use two or three, with the rest eating RAM and taskbar space.
+- Windows, screenshots, notes and files for the same task end up scattered everywhere without a spatial container.
+- Sticky-note and screenshot tools are either too bloated or block whatever you are working on underneath.
 
-**TuckDesk puts all four jobs into one drawer.** It docks to the left or right edge of your screen as a realistic light-oak drawer, completely invisible until you bump the edge with your mouse (or press `Alt + Q`). Push it back, and your desktop is clean again.
-
----
-
-## ✨ Highlights
-
-### 🧲 Universal drag-and-drop (new in v0.3.0)
-
-Real "drag anything in, drag anything out", built on native Windows OLE drag-and-drop — not a web-view imitation:
-
-- **Local files / desktop icons**: drop them on the edge "Stash file" beacon or straight into the drawer. Only a path reference is stored, no big-file copies; drag a card back out to send it to WeChat or any external app.
-- **Web images / SVG**: drag straight from Chrome / Edge. A placeholder shows instantly, the image downloads asynchronously in the background and settles into its natural aspect ratio. Hold `Shift` while dragging out to send the original file. Right-click to retry, open the source page, or copy the image.
-- **Clipboard**: press `Ctrl + V` on empty drawer space — images, links, plain text and copied files are detected automatically.
-
-### 🪟 Window stashing with in-place restore
-
-- Point at any app window and press `Alt + Shift + S`, or drag its title bar to the edge "Stash window" beacon — the window becomes a screenshot card in the drawer and the real window hides.
-- Drag the card out (or double-click) and the window **replays back to its exact original position and size**.
-- **Gentle background efficiency**: stashed windows get EcoQoS + below-normal memory priority automatically (Docker / WSL are protected from being throttled), and return to full speed on restore. Stashed means actually saving resources, not just invisible.
-- Restore everything at once from the tray or the "restore all" orb; orphaned screenshot caches are cleaned up on exit or crash recovery.
-
-### 📸 Quick capture & desktop pinning
-
-- `Alt + Shift + A` to capture: hover snaps to window boundaries, or drag a free-form region.
-- WeChat-style annotation toolbar: rectangle, ellipse, arrow, pen, pixel mosaic, 3 line widths, `Ctrl + Z` undo.
-- Whether you pick "stash in drawer", "pin to desktop" or "copy", a copy always lands on your clipboard.
-- Pinned screenshots scale from any corner and tuck back into the drawer on hover.
-
-### 📝 Sticky notes with nested to-dos
-
-- Free-form text blocks and dashed task groups interleave freely: insert a task at the cursor with `+`, append to any group, double-click to edit in place, click the checkbox to complete.
-- Drag a note onto the desktop: 8-direction resizing, roll-up to a title bar, and **after 2 seconds away from the mouse it fades to 30% opacity with click-through** so it never blocks the app underneath. Double-click to wake it up.
-- Export to `.md` / `.txt` via the native Windows save dialog.
-
-### 🗄️ Real drawer physics
-
-- Bump the docked edge twice with the mouse, or press `Alt + Q`, and the drawer slides out; flick the empty board toward the edge to push it shut.
-- Drag the black round handle to resize between `1/3` and `2/3` of the screen (remembered), dock left or right.
-- Cards can be dragged, piled and tidied freely; window/image cards scale from corners (`100%`–`220%`) and rotate 360° with right-drag (`Shift` snaps to 15°).
-- Double-click the grid orb to auto-tidy everything into the visible drawer area.
-
-### 🗓️ Activity heatmap & filters
-
-- A GitHub-style heatmap: double-click the calendar orb and click any day to revisit that day's notes and images.
-- Quick category filters: All / Windows / Notes / Images / Files.
-- Customize every shortcut and the data location in Settings; one click cleans up dead file shortcuts.
-
-### 🎓 Beginner-friendly
-
-- A 3-stage interactive onboarding: open the drawer, drop a file, stash a window, take a capture, drag in a web image — learn by doing.
-- Built-in Help Center with non-intrusive new-feature hotspots; replay the tutorial anytime.
-
-### 🪶 Low-interference architecture
-
-- **Single-file portable**: Tauri v2 + Rust, statically linked MSVC runtime, bundled SQLite. Download one `.exe`, double-click, done — no installer, no dependencies, no drivers.
-- **No kernel driver, no process injection, no low-level global keyboard/mouse hooks** (`WH_KEYBOARD_LL` / `WH_MOUSE_LL`), minimizing conflicts with games and anti-cheat systems.
-- Single-instance lock + system-tray controls (open/close, silent mode, switch dock side, restore all, quit); optional launch on startup.
-- Every release ships `SHA256SUMS.txt` so downloads can be verified.
+**TuckDesk puts all of this into a physical drawer docked to the edge of your screen.** Invisible when closed; bump the screen edge (or press `Alt + Q`) to slide it open, and push it shut for a spotless desktop.
 
 ---
 
-## ⌨️ Shortcuts & gestures
+## ✨ Key Features
 
-| Action | How |
+### 📦 Box Spatial Organizer (New in v1.0.0)
+
+Group related app windows, files, screenshots and sticky notes just like creating folders on a smartphone:
+
+- **Overlap & Dwell to Create**: Drag any card over another card and hold ~`0.5s` until it highlights, then release to automatically create a **Box**; drop onto an existing Box to tuck it inside.
+- **Open-Lid Square Organizer**: When closed, each Box is a fixed 125% square organizer frame adapting to your active skin — top 1/3 displays the name (double-click to rename), bottom 2/3 displays a clean 4-per-row icon grid (`···` on overflow).
+- **Zoomable & Pannable Interior**: Click to open an adaptive square canvas. Drag empty space to pan, scroll to zoom (`45%`–`180%`, double-click blank space to reset). Minimalist corner orbs stay fixed in the bottom-right and never scale with the canvas.
+- **Two-Zone Drag-Out & Live Window Return Memory**: Drag past the Box frame to place back in the drawer, or drag to the drawer's outer edge to restore/pin directly to the desktop. Released app windows remember their exact `HWND + PID` (even distinguishing multiple File Explorer/Chrome windows!) and automatically return to their original Box when re-stashed; closing the window clears the binding automatically.
+- **Persistent Box Notes**: Notes created or placed inside a Box never hide across days; once moved back to the drawer or desktop, they naturally return to their original creation date.
+- **Safe Dissolve**: Right-click to rename, restore all windows inside, or dissolve the Box safely back into the drawer without losing any items.
+
+### 🧲 Universal OLE Drag-and-Drop & Animated Media Engine
+
+Built on native Windows OLE (`IDropTarget` / `IDataObject`) for true bidirectional drag-and-drop:
+
+- **Local Files & Desktop Icons**: Drop on the edge beacon or drawer; stores lightweight path references without copying large files. Drag out to send straight to WeChat or any external app.
+- **All-Format Web Images & Native Animated GIF/WebP (up to 50MB)**: 3-tier decoding pipeline (`resvg` SVG + Rust `image` + Windows WIC) supporting PNG, JPEG, WebP, GIF, SVG, AVIF, HEIC and more. **Animated GIFs and animated WebPs play natively** in both the drawer and desktop stickers, and drag out as real animation files. Hold `Shift` while dragging out to send the original file.
+- **Smart Clipboard Paste**: Press `Ctrl + V` on empty drawer space to automatically ingest images, links, text or copied files.
+
+### 🪟 Window Stashing, In-Place Restore & Gentle EcoQoS
+
+- Press `Alt + Shift + S` over any window, or drag its title bar to the edge beacon — stashes the window as a card with its native app icon and hides the real window.
+- Drag the card out (or double-click) to **restore the window at its exact original position and size**.
+- **EcoQoS Background Efficiency**: Automatically applies EcoQoS + low memory priority to stashed windows (Docker / WSL protected; toggleable or per-app exempt in Settings) and restores full speed immediately on wake. Right-click to trim working set or close the app directly.
+- **Self-Healing Reconciliation**: Periodically verifies hidden windows so apps that pop back out via notifications or exit are auto-cleaned with zero duplicate cards.
+
+### 📸 Quick Screenshot & Desktop Pinning
+
+- `Alt + Shift + A` captures with automatic window-boundary snapping or free selection.
+- WeChat-style annotation bar: rectangle, ellipse, arrow, brush, mosaic, 3 stroke widths, `Ctrl + Z` undo.
+- Automatically copies to clipboard regardless of whether you stash, pin or copy; press `Ctrl + C` in the drawer to copy any image card.
+- Pinned screenshots scale proportionally from any corner and tuck back into the drawer on hover.
+
+### 📝 Sticky Notes with Nested To-Dos & 30% Click-Through
+
+- Freely interleave plain notes and dashed task checklists; export to `.md` / `.txt` via the native save dialog.
+- **Drawer Drag Protection**: Drag note cards freely without accidental text selection; double-click to enter edit mode.
+- **30% Ghost Click-Through**: Pinned desktop notes fade to 30% opacity with full click-through 2 seconds after the mouse leaves (clicks and scrolling pass straight to underlying apps); double-click to wake and edit.
+
+### 🎨 9 Synchronized Drawer & Card Skins
+
+All 9 themes synchronize the **drawer body, custom physical exterior pull handle, cards, Boxes, and desktop stickers** in real time:
+
+- **Nordic Oak** · **Walnut & Brass** · **Industrial Steel** · **Library Index Cabinet** · **French Cream**
+- **Cyberpunk 2077** · **Liquid Glass** · **Bauhaus Abstract** · **Chinese Carved Rosewood**
+
+### 🗄️ Fluid Physics, Multi-Select & Heatmap
+
+- Bump the docked edge twice or press `Alt + Q` to open; flick empty floor toward the edge to shut; pull the exterior handle to resize (`1/3`–`2/3` screen width) with multi-monitor support.
+- **60fps GPU dragging** with directional ease-out glide; **`Ctrl` multi-select** to drag, release to desktop, or delete cards in batches.
+- **Single-click corner orbs**: Category filter, GitHub-style **Activity Heatmap**, Quick Note/File import, Viewport-clamped Auto-Tidy, and Settings & Help Center.
+
+### 🪶 Single-File Portable & Low-Interference Architecture
+
+- **Zero-install single `.exe`**: Tauri v2 + Rust with static MSVC runtime and bundled SQLite.
+- **No kernel drivers, no process injection, no low-level global hooks** (`WH_KEYBOARD_LL` / `WH_MOUSE_LL`), minimizing anti-cheat conflicts.
+- Data stored locally in `C:\Users\<user>\.tuckDesk` (one-click migration in Settings), custom global shortcuts, optional auto-start, and `SHA256SUMS.txt` with every release.
+
+---
+
+## ⌨️ Shortcuts & Gestures
+
+| Action | Trigger |
 | :--- | :--- |
-| Open / close the drawer | Bump the docked edge twice, or `Alt + Q` |
-| Push the drawer shut | Hold left button on empty board, flick toward the edge |
-| Resize drawer (`1/3`–`2/3`) | Drag the black round handle |
-| Stash the window under the cursor | `Alt + Shift + S`, or drag its title bar to the edge beacon |
-| Quick capture | `Alt + Shift + A` |
-| Paste-stash (image / link / text / file) | `Ctrl + V` on empty drawer space |
-| Restore a stashed window in place | Drag the card out of the drawer, or double-click it |
-| Send a web image's original file | Hold `Shift` while dragging the card out |
-| Rotate a card | Right-drag (`Shift` snaps to 15°) |
-| Auto-tidy cards | Double-click the grid orb |
+| Open / close drawer | Bump docked edge twice or `Alt + Q` |
+| Push drawer shut | Drag empty floor swiftly toward the docked edge |
+| Resize drawer (`1/3`–`2/3`) | Drag the exterior physical pull handle |
+| Stash window | `Alt + Shift + S`, or drag title bar to edge beacon |
+| Quick screenshot | `Alt + Shift + A` |
+| Paste-stash (image / GIF / link / text / file) | `Ctrl + V` on empty drawer space |
+| Create / drop into a Box | Drag a card onto another card or Box and hold ~`0.5s` |
+| Pan / zoom inside a Box | Drag empty space to pan, scroll to zoom (`45%`–`180%`), double-click to reset |
+| Restore window / pin to desktop | Drag card past drawer edge or double-click |
+| Batch move / release / delete | Hold `Ctrl` to select multiple cards, then drag or right-click |
+| Rotate card | Right-drag (`Shift` snaps to 15°) |
+| Auto-tidy / Filter / Heatmap | Single-click bottom-right orbs |
 
-> All shortcuts are customizable in Settings.
+> All global shortcuts can be customized in Settings.
 
 ---
 
-## 📥 Download & use
+## 📥 Download & Use
 
-1. Grab the latest `TuckDesk-vX.Y.Z-windows-x64.exe` from [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest);
-2. Double-click to run — no installation; the 3-stage onboarding walks you through the basics;
-3. (Optional) verify the download against `SHA256SUMS.txt` on the same page.
+1. Download `TuckDesk-v1.0.0-windows-x64.exe` from [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest);
+2. Double-click to run — no installation required; interactive 3-stage onboarding guides you on first launch;
+3. (Optional) verify integrity against `SHA256SUMS.txt`.
 
-> Requirements: Windows 10 / 11 (x64). All data stays local; nothing is uploaded.
+> Requirements: Windows 10 / 11 (x64). 100% local data — no accounts, no cloud sync, no telemetry.
 
 ---
 
 ## 🆕 Changelog
 
-### v0.3.0 — Universal drag-and-drop
+### v1.0.0 — Official Release · Box Spatial Organizer
 
-- 🧲 **Universal drag-and-drop**: local files, desktop icons, web images (incl. SVG), links and clipboard content — drop on the edge beacon or into the drawer; drag out to send to WeChat/external apps, `Shift`-drag for original files.
-- 🖼️ **Async image cards**: background download, loading placeholder, retry on failure, open source page.
-- 🎓 **3-stage onboarding + Help Center** with interactive task checklist and new-feature hotspots.
-- 🧹 **Viewport-clamped auto-tidy**: one click tidies cards within the currently visible drawer area.
+- 📦 **Box System**: Overlap-to-create/drop, fixed 125% open-lid square frame (9-skin adaptive, 4-per-row icon preview), pannable & zoomable (`45%`–`180%`) square interior, minimalist corner orbs, two-zone drag-out, and persistent Box notes with original creation-date restoration.
+- 🧠 **Smart Live-Window Return Memory**: Released Box windows remember their `HWND + PID` and auto-return to their Box when re-stashed, auto-clearing when closed.
+- 🏎️ **Unified 60fps Drag Engine**: Box cards upgraded to the zero-lag GPU `translate3d` + directional glide engine.
 
-### v0.2.0 — Beacon & efficiency
+### v0.3.3 — 9 Synchronized Skins & Native Animated GIFs
 
-- 🎈 **Edge stash beacon**: dragging a window/file to the screen edge summons "Stash window / Stash file" targets; release to stash.
-- 🔋 **EcoQoS gentle efficiency**: stashed windows drop to efficiency mode + low memory priority (Docker / WSL protected), full speed on restore.
-- 🗓️ **Activity heatmap & category filters**; broad performance and UX polish.
+- 🎨 **9 Complete Skins** with bespoke exterior pull handles and live-synced cards & desktop stickers.
+- 🎞️ **50MB Image Cap & Native Animated GIF/WebP** playback and outbound drag.
 
-### v0.1.0 — Initial release
+### v0.3.1 – v0.3.2 — Unified Image Transcoder, Multi-Select & Self-Healing
 
-- 🗄️ Physical drawer interaction, window stashing with in-place restore, nested note/to-do cards, free card piling/scaling/rotation, single-file portable build.
+- 🖼️ **3-Tier Image Decoder** adding AVIF / HEIC / SVG / TIFF / ICO support with CDN fallbacks.
+- 🖱️ **UX Polish**: Single-click orbs, `Ctrl` batch multi-select, note drag protection, window deduplication & right-click close app.
+
+### v0.1.0 – v0.3.0 — Foundation & Universal Drag-and-Drop
+
+- 🗄️ Physical drawer, native OLE universal drag-and-drop, edge stash beacon, EcoQoS efficiency, annotated screenshots, 30% click-through notes, GitHub heatmap & 3-stage onboarding.
 
 ---
 
-## 🏗️ Tech stack
+## 🏗️ Tech Stack
 
 | Layer | Tech |
 | :--- | :--- |
 | Frontend | React 19 · TypeScript · Vite 6 · Tailwind CSS 4 · Radix UI · Zustand |
-| Backend | Tauri v2 · Rust · `windows-rs` (Win32 / OLE drag-and-drop / EcoQoS) · SQLite (`rusqlite` bundled) · `xcap` capture |
-| Release | GitHub Actions builds the single-file portable exe + SHA-256 checksums |
-
-Deliberate design choices:
-
-- **Native OLE drag-and-drop** (`IDropTarget` / `IDataObject`) instead of WebView simulation — that's what lets you drag images in from a browser and files out to WeChat.
-- **No low-level global hooks** — edge detection uses window messages and hot-zone polling, staying out of anti-cheat territory.
-- **Fully local data** — SQLite + local blob storage; no account, no cloud sync, no telemetry.
+| Backend | Tauri v2 · Rust · `windows-rs` (Win32 / OLE / WIC / EcoQoS) · SQLite (`rusqlite`) · `xcap` · `resvg` |
+| Release | GitHub Actions automated portable builds + SHA-256 checksums |
 
 ---
 
-## 🔨 Build locally (Windows)
+## 🔨 Build Locally (Windows)
 
 Requirements: Node.js 20+ with `pnpm`; Rust (`stable-x86_64-pc-windows-msvc`) and Visual Studio C++ build tools.
 
 ```powershell
-# Install frontend dependencies
 pnpm install
-
-# Run in dev mode
 pnpm tauri dev
-
-# Build the single-file portable exe (output: dist-portable\SideTray.exe)
 pnpm build:portable
 ```
 
@@ -203,9 +202,7 @@ pnpm build:portable
 
 ## 🤝 Contributing
 
-Issues and PRs are welcome — for bugs, please include your Windows version, reproduction steps and, if possible, a screen recording; for feature ideas, open an Issue first so we can talk through the use case.
-
-If TuckDesk tidied up your desktop, a ⭐ is the best encouragement for the author.
+Issues and PRs are welcome! Please include your Windows version and reproduction steps for bug reports. If TuckDesk cleaned up your desktop, a ⭐ means the world!
 
 ## 📈 Star History
 

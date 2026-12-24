@@ -90,6 +90,15 @@ interface PileCardProps {
   onBatchDragCommit?: (dx: number, dy: number) => void;
   onBatchReleaseToDesktop?: () => void;
   onBatchRemove?: () => void;
+  inBox?: boolean;
+  canvasScale?: number;
+  drawerBoundsRef?: React.RefObject<HTMLElement | null>;
+  onRemoveFromBox?: (cardId: string) => void;
+  onDragOutOfBox?: (cardId: string, clientX: number, clientY: number) => void;
+  onBoxDragOutsideChange?: (outside: boolean) => void;
+  isMergeTarget?: boolean;
+  onDragOverlapMove?: (cardId: string, clientX: number, clientY: number) => void;
+  onDragOverlapDrop?: (cardId: string, clientX: number, clientY: number) => boolean;
   onToggleStar: (id: string) => void;
   onRemove: (id: string) => void;
 }
@@ -248,6 +257,15 @@ export const PileCard = memo(function PileCard({
   onBatchDragCommit,
   onBatchReleaseToDesktop,
   onBatchRemove,
+  inBox = false,
+  canvasScale = 1,
+  drawerBoundsRef,
+  onRemoveFromBox,
+  onDragOutOfBox,
+  onBoxDragOutsideChange,
+  isMergeTarget = false,
+  onDragOverlapMove,
+  onDragOverlapDrop,
   onToggleStar,
   onRemove,
 }: PileCardProps) {
@@ -362,6 +380,13 @@ export const PileCard = memo(function PileCard({
   const isNearReleaseEdge = (clientX: number, nextX: number): boolean => {
     if (isWebLinkCard) return false;
     if (isImageCard && imageCardStatus !== "ready") return false;
+    if (inBox) {
+      const drawerRect = drawerBoundsRef?.current?.getBoundingClientRect();
+      if (!drawerRect) return false;
+      return side === "right"
+        ? clientX <= drawerRect.left + 48
+        : clientX >= drawerRect.right - 48;
+    }
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return false;
     const visualWidth = isFileIconCard
@@ -379,6 +404,18 @@ export const PileCard = memo(function PileCard({
     return side === "right"
       ? clientX <= rect.left + 48 || nextX <= -36
       : clientX >= rect.right - 48 || visualRight >= rect.width + 36;
+  };
+
+  const isOutsideBoxFrame = (clientX: number, clientY: number): boolean => {
+    if (!inBox) return false;
+    const boxRect = containerRef.current?.getBoundingClientRect();
+    if (!boxRect) return false;
+    return (
+      clientX < boxRect.left - 8 ||
+      clientX > boxRect.right + 8 ||
+      clientY < boxRect.top - 8 ||
+      clientY > boxRect.bottom + 8
+    );
   };
 
   // --- Right-button hold & drag to rotate around card center ---
@@ -623,18 +660,23 @@ export const PileCard = memo(function PileCard({
         }
       }
 
-      const rawDx = clientX - origin.pointerX;
-      const rawDy = clientY - origin.pointerY;
+      const invScale = inBox ? 1 / Math.max(0.25, canvasScale) : 1;
+      const rawDx = (clientX - origin.pointerX) * invScale;
+      const rawDy = (clientY - origin.pointerY) * invScale;
       const nextX = origin.cardX + rawDx;
-      const nextY = Math.max(8, origin.cardY + rawDy);
+      const nextY = inBox ? origin.cardY + rawDy : Math.max(8, origin.cardY + rawDy);
       const releasedOut = origin.lastEdge || isNearReleaseEdge(clientX, nextX);
+      const droppedOutsideBox = inBox && !releasedOut && isOutsideBoxFrame(clientX, clientY);
       const elapsedSinceMove = performance.now() - origin.lastMoveAt;
-      const vx = elapsedSinceMove <= 65 ? origin.vx : 0;
-      const vy = elapsedSinceMove <= 65 ? origin.vy : 0;
+      const vx = elapsedSinceMove <= 65 ? origin.vx * invScale : 0;
+      const vy = elapsedSinceMove <= 65 ? origin.vy * invScale : 0;
       const startDx = nextX - origin.cardX;
       const startDy = nextY - origin.cardY;
 
       dragOrigin.current = null;
+      if (inBox) {
+        onBoxDragOutsideChange?.(false);
+      }
 
       if (groupDrag) {
         if (cardRef.current) {
@@ -659,6 +701,31 @@ export const PileCard = memo(function PileCard({
         setNearEdge(false);
         onDragStateChange(false, false);
         onReleaseToDesktop(card);
+        return;
+      }
+
+      if (droppedOutsideBox && onDragOutOfBox) {
+        if (cardRef.current) {
+          cardRef.current.style.transform = isFile
+            ? "scale(1)"
+            : `rotate(${rot}deg)`;
+        }
+        setDragging(false);
+        setNearEdge(false);
+        onDragStateChange(false, false);
+        onDragOutOfBox(card.id, clientX, clientY);
+        return;
+      }
+
+      if (!inBox && onDragOverlapDrop?.(card.id, clientX, clientY)) {
+        if (cardRef.current) {
+          cardRef.current.style.transform = isFile
+            ? "scale(1)"
+            : `rotate(${rot}deg)`;
+        }
+        setDragging(false);
+        setNearEdge(false);
+        onDragStateChange(false, false);
         return;
       }
 
@@ -740,9 +807,10 @@ export const PileCard = memo(function PileCard({
       origin.lastClientY = ev.clientY;
       origin.lastMoveAt = now;
 
-      const dx = ev.clientX - origin.pointerX;
-      const rawNextY = origin.cardY + (ev.clientY - origin.pointerY);
-      const clampedY = Math.max(8, rawNextY);
+      const invScale = inBox ? 1 / Math.max(0.25, canvasScale) : 1;
+      const dx = (ev.clientX - origin.pointerX) * invScale;
+      const rawNextY = origin.cardY + (ev.clientY - origin.pointerY) * invScale;
+      const clampedY = inBox ? rawNextY : Math.max(8, rawNextY);
       const dy = clampedY - origin.cardY;
 
       origin.lastDx = dx;
@@ -799,6 +867,12 @@ export const PileCard = memo(function PileCard({
         origin.lastEdge = edge;
         setNearEdge(edge);
         onDragStateChange(true, edge);
+      }
+
+      if (inBox) {
+        onBoxDragOutsideChange?.(!edge && isOutsideBoxFrame(ev.clientX, ev.clientY));
+      } else if (!edge) {
+        onDragOverlapMove?.(card.id, ev.clientX, ev.clientY);
       }
     };
 
@@ -1002,6 +1076,19 @@ export const PileCard = memo(function PileCard({
         : "animate-fly-in-left"
       : "";
 
+  const renderMoveToWorkspaceMenu = () => {
+    if (!inBox || !onRemoveFromBox) return null;
+    return (
+      <ContextMenu.Item
+        onSelect={() => onRemoveFromBox(card.id)}
+        className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-amber-800 outline-none hover:bg-amber-50"
+      >
+        <FolderOpen className="h-3.5 w-3.5" />
+        移出盒子（放回抽屉）
+      </ContextMenu.Item>
+    );
+  };
+
   const renderBatchContextMenuItems = () => (
     <>
       <ContextMenu.Item
@@ -1030,6 +1117,7 @@ export const PileCard = memo(function PileCard({
         <ContextMenu.Trigger asChild>
           <div
             ref={cardRef}
+            data-card-id={card.id}
             onAnimationEnd={() => setFlyDone(true)}
             onPointerDown={(e) => {
               if (e.button === 2) {
@@ -1067,13 +1155,20 @@ export const PileCard = memo(function PileCard({
                 ? "border-rose-300/90 bg-[#fff8f8]/95"
                 : "border-[#e2d7c6] bg-[#fffdf9]/95"
             } ${
-              isMultiSelected
-                ? "ring-2 ring-amber-500/85 shadow-[0_10px_22px_rgba(180,100,20,0.28)]"
-                : dragging
-                  ? "shadow-[0_14px_28px_rgba(52,34,16,0.3)] ring-1 ring-amber-500/40"
-                  : "shadow-[0_4px_12px_rgba(52,34,16,0.16)] hover:border-[#cbb89d] hover:shadow-[0_8px_18px_rgba(52,34,16,0.22)]"
+              isMergeTarget
+                ? "scale-[1.06] ring-2 ring-amber-400 ring-offset-2 ring-offset-transparent shadow-[0_14px_30px_rgba(217,119,6,0.35)]"
+                : isMultiSelected
+                  ? "ring-2 ring-amber-500/85 shadow-[0_10px_22px_rgba(180,100,20,0.28)]"
+                  : dragging
+                    ? "shadow-[0_14px_28px_rgba(52,34,16,0.3)] ring-1 ring-amber-500/40"
+                    : "shadow-[0_4px_12px_rgba(52,34,16,0.16)] hover:border-[#cbb89d] hover:shadow-[0_8px_18px_rgba(52,34,16,0.22)]"
             }`}
           >
+            {isMergeTarget && (
+              <span className="pointer-events-none absolute -top-3 left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded-full bg-amber-500 px-2 py-0.5 text-[9.5px] font-semibold text-white shadow-md">
+                松手创建盒子
+              </span>
+            )}
             {isMultiSelected && (
               <span className="pointer-events-none absolute -top-1.5 -left-1.5 z-30 flex h-4 w-4 items-center justify-center rounded-full bg-amber-600 text-white shadow-sm">
                 <Check className="h-2.5 w-2.5 stroke-[3]" />
@@ -1155,6 +1250,7 @@ export const PileCard = memo(function PileCard({
                   <Star className="h-3.5 w-3.5" />
                   {card.is_starred ? "取消星标" : "星标收藏"}
                 </ContextMenu.Item>
+                {renderMoveToWorkspaceMenu()}
                 <ContextMenu.Separator className="my-1 h-px bg-stone-200" />
                 <ContextMenu.Item
                   onSelect={() => onRemove(card.id)}
@@ -1185,6 +1281,7 @@ export const PileCard = memo(function PileCard({
         <ContextMenu.Trigger asChild>
           <div
             ref={cardRef}
+            data-card-id={card.id}
             onAnimationEnd={() => setFlyDone(true)}
             onPointerDown={(e) => {
               if (e.button === 2) {
@@ -1213,13 +1310,20 @@ export const PileCard = memo(function PileCard({
             className={`group pile-card pile-card-link ${flyClass} ${
               dragging ? "dragging cursor-grabbing" : "cursor-grab"
             } absolute flex w-[112px] flex-col items-center rounded-2xl border border-[#d6e0ea] bg-[#fbfdff]/95 px-2.5 pt-2.5 pb-2 select-none ${
-              isMultiSelected
-                ? "ring-2 ring-amber-500/85 shadow-[0_10px_22px_rgba(180,100,20,0.28)]"
-                : dragging
-                  ? "shadow-[0_14px_28px_rgba(30,52,82,0.28)] ring-1 ring-sky-500/40"
-                  : "shadow-[0_4px_12px_rgba(30,52,82,0.14)] hover:border-[#b4cae0] hover:shadow-[0_8px_18px_rgba(30,52,82,0.2)]"
+              isMergeTarget
+                ? "scale-[1.06] ring-2 ring-amber-400 ring-offset-2 ring-offset-transparent shadow-[0_14px_30px_rgba(217,119,6,0.35)]"
+                : isMultiSelected
+                  ? "ring-2 ring-amber-500/85 shadow-[0_10px_22px_rgba(180,100,20,0.28)]"
+                  : dragging
+                    ? "shadow-[0_14px_28px_rgba(30,52,82,0.28)] ring-1 ring-sky-500/40"
+                    : "shadow-[0_4px_12px_rgba(30,52,82,0.14)] hover:border-[#b4cae0] hover:shadow-[0_8px_18px_rgba(30,52,82,0.2)]"
             }`}
           >
+            {isMergeTarget && (
+              <span className="pointer-events-none absolute -top-3 left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded-full bg-amber-500 px-2 py-0.5 text-[9.5px] font-semibold text-white shadow-md">
+                松手创建盒子
+              </span>
+            )}
             {isMultiSelected && (
               <span className="pointer-events-none absolute -top-1.5 -left-1.5 z-30 flex h-4 w-4 items-center justify-center rounded-full bg-amber-600 text-white shadow-sm">
                 <Check className="h-2.5 w-2.5 stroke-[3]" />
@@ -1282,6 +1386,7 @@ export const PileCard = memo(function PileCard({
                   <Star className="h-3.5 w-3.5" />
                   {card.is_starred ? "取消星标" : "星标收藏"}
                 </ContextMenu.Item>
+                {renderMoveToWorkspaceMenu()}
                 <ContextMenu.Separator className="my-1 h-px bg-stone-200" />
                 <ContextMenu.Item
                   onSelect={() => onRemove(card.id)}
@@ -1303,6 +1408,7 @@ export const PileCard = memo(function PileCard({
       <ContextMenu.Trigger asChild>
         <div
           ref={cardRef}
+          data-card-id={card.id}
           onAnimationEnd={() => setFlyDone(true)}
           onPointerDown={handlePointerDown}
           onPointerEnter={() => onHoverCard(card.id)}
@@ -1363,17 +1469,24 @@ export const PileCard = memo(function PileCard({
                 ? "cursor-grabbing"
                 : "cursor-grab"
           } absolute rounded-[4px] border select-none ${
-            isMultiSelected
-              ? `${meta.surface} ring-2 ring-amber-500/85 shadow-[4px_16px_28px_rgba(160,92,20,0.28)]`
-              : noteEditing
-                ? `${meta.surface} ring-2 ring-amber-500/75 shadow-[4px_18px_32px_rgba(46,28,12,0.3)]`
-                : nearEdge
-                  ? "border-amber-600 bg-white shadow-[0_14px_30px_rgba(68,42,18,0.38)] ring-1 ring-amber-500/70"
-                  : isInteracting
-                    ? `${meta.surface} shadow-[4px_20px_34px_rgba(46,28,12,0.36)]`
-                    : `${meta.surface} shadow-[2px_6px_14px_rgba(48,28,12,0.24)] hover:shadow-[3px_10px_20px_rgba(48,28,12,0.3)]`
+            isMergeTarget
+              ? `${meta.surface} scale-[1.04] ring-2 ring-amber-400 ring-offset-2 ring-offset-transparent shadow-[0_18px_36px_rgba(217,119,6,0.34)]`
+              : isMultiSelected
+                ? `${meta.surface} ring-2 ring-amber-500/85 shadow-[4px_16px_28px_rgba(160,92,20,0.28)]`
+                : noteEditing
+                  ? `${meta.surface} ring-2 ring-amber-500/75 shadow-[4px_18px_32px_rgba(46,28,12,0.3)]`
+                  : nearEdge
+                    ? "border-amber-600 bg-white shadow-[0_14px_30px_rgba(68,42,18,0.38)] ring-1 ring-amber-500/70"
+                    : isInteracting
+                      ? `${meta.surface} shadow-[4px_20px_34px_rgba(46,28,12,0.36)]`
+                      : `${meta.surface} shadow-[2px_6px_14px_rgba(48,28,12,0.24)] hover:shadow-[3px_10px_20px_rgba(48,28,12,0.3)]`
           }`}
         >
+          {isMergeTarget && (
+            <span className="pointer-events-none absolute -top-3.5 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-amber-500 px-2.5 py-0.5 text-[10px] font-semibold text-white shadow-md">
+              松手创建盒子
+            </span>
+          )}
           {isMultiSelected && (
             <span className="pointer-events-none absolute -top-2 -left-2 z-40 flex h-5 w-5 items-center justify-center rounded-full bg-amber-600 text-white shadow-sm">
               <Check className="h-3 w-3 stroke-[3]" />
@@ -1832,6 +1945,7 @@ export const PileCard = memo(function PileCard({
             <Star className="h-3.5 w-3.5" />
             {card.is_starred ? "取消星标" : "星标收藏"}
           </ContextMenu.Item>
+          {renderMoveToWorkspaceMenu()}
           {card.kind !== "window" && (
             <>
               <ContextMenu.Separator className="my-1 h-px bg-stone-200" />

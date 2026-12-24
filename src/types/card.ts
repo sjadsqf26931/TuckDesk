@@ -103,12 +103,24 @@ export type CardPayload =
       max_output_bytes: number;
     };
 
+export interface DrawerBox {
+  id: string;
+  name: string;
+  pile_x: number;
+  pile_y: number;
+  z_index: number;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface DrawerCard {
   id: string;
   title: string;
   kind: CardKind;
   location: CardLocation;
   workspace_id: string | null;
+  box_id?: string | null;
+  box_entered_at?: number | null;
   sort_order: number;
   pile_x: number;
   pile_y: number;

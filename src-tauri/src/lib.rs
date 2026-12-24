@@ -19,7 +19,7 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use uuid::Uuid;
 
-use crate::core::card::{CardKind, CardLocation, CardPayload, DrawerCard, ImageStatus};
+use crate::core::card::{CardKind, CardLocation, CardPayload, DrawerBox, DrawerCard, ImageStatus};
 use crate::core::edge_fsm::EdgeSide;
 use crate::core::guard::SilenceGuardConfig;
 use crate::core::hit_test::{HitTestRegistry, StickerHitRect};
@@ -60,7 +60,7 @@ use crate::native::window_mgr::{
     WindowLiveState,
 };
 use crate::storage::blob_store::BlobStore;
-use crate::storage::db::DrawerDatabase;
+use crate::storage::db::{DrawerDatabase, WorkspaceInfo};
 use crate::storage::paths::{copy_dir_contents, AppPaths};
 
 #[derive(Debug, Clone, Serialize)]
@@ -106,6 +106,12 @@ pub struct StorageContext {
     pub blobs: BlobStore,
 }
 
+#[derive(Debug, Clone)]
+pub struct ReleasedBoxBinding {
+    pub box_id: String,
+    pub identity: WindowIdentity,
+}
+
 pub struct AppState {
     pub storage: Mutex<StorageContext>,
     pub db: Mutex<DrawerDatabase>,
@@ -115,6 +121,7 @@ pub struct AppState {
     pub bg_eco_enabled: Arc<AtomicBool>,
     pub bg_eco_exempt_exes: Arc<Mutex<HashSet<String>>>,
     pub auto_open_on_stash: Arc<AtomicBool>,
+    pub active_workspace_id: Arc<Mutex<String>>,
     pub tray_open_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pub tray_capture_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pub is_open: Arc<AtomicBool>,
@@ -125,6 +132,7 @@ pub struct AppState {
     pub hit_tests: Mutex<HitTestRegistry>,
     pub pending_capture: Mutex<Option<PendingCapture>>,
     pub image_download_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub released_window_boxes: Mutex<HashMap<isize, ReleasedBoxBinding>>,
 }
 
 impl AppState {
@@ -220,6 +228,11 @@ impl AppState {
                 .unwrap_or(defaults.capture_screen),
         };
 
+        let saved_active_workspace = db
+            .get_setting("active_workspace_id")
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "default".to_string());
+
         Ok(Self {
             storage: Mutex::new(StorageContext {
                 paths,
@@ -234,6 +247,7 @@ impl AppState {
             bg_eco_enabled: Arc::new(AtomicBool::new(saved_bg_eco)),
             bg_eco_exempt_exes: Arc::new(Mutex::new(saved_exempt_exes)),
             auto_open_on_stash: Arc::new(AtomicBool::new(saved_auto_open_on_stash)),
+            active_workspace_id: Arc::new(Mutex::new(saved_active_workspace)),
             tray_open_item: Mutex::new(None),
             tray_capture_item: Mutex::new(None),
             is_open: Arc::new(AtomicBool::new(false)),
@@ -244,6 +258,7 @@ impl AppState {
             hit_tests: Mutex::new(HitTestRegistry::default()),
             pending_capture: Mutex::new(None),
             image_download_cancels: Mutex::new(HashMap::new()),
+            released_window_boxes: Mutex::new(HashMap::new()),
         })
     }
 }
@@ -353,6 +368,8 @@ fn seed_onboarding_notes_if_first_launch(db: &DrawerDatabase) {
             kind: CardKind::Pin,
             location: CardLocation::Drawer,
             workspace_id: Some("default".to_string()),
+        box_id: None,
+        box_entered_at: None,
             sort_order: idx as i64,
             pile_x,
             pile_y,
@@ -761,13 +778,56 @@ fn finalize_stashed_card(app: &AppHandle, stashed: StashedWindowResult) -> Resul
         false
     };
 
+    let current_ws = state
+        .active_workspace_id
+        .lock()
+        .map(|w| w.clone())
+        .unwrap_or_else(|_| "default".to_string());
     let new_hwnd = stashed.identity.hwnd;
+    // If this exact live window (HWND + PID + process_creation_time) was previously released
+    // from a Box and is still alive in the same session, automatically return it to that Box.
+    let remembered_box_id: Option<String> = {
+        let candidate = state.released_window_boxes.lock().ok().and_then(|mut map| {
+            let matched = map.get(&new_hwnd).and_then(|b| {
+                if b.identity.pid == stashed.identity.pid
+                    && b.identity.process_creation_time == stashed.identity.process_creation_time
+                {
+                    Some(b.box_id.clone())
+                } else {
+                    None
+                }
+            });
+            if matched.is_some() {
+                map.remove(&new_hwnd);
+            }
+            matched
+        });
+        if let Some(bid) = candidate {
+            let exists = state
+                .db
+                .lock()
+                .ok()
+                .and_then(|db| db.list_boxes().ok())
+                .map(|boxes| boxes.iter().any(|b| b.id == bid))
+                .unwrap_or(false);
+            if exists {
+                Some(bid)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+
     let card = DrawerCard {
         id: format!("win-{}", Uuid::new_v4()),
         title: stashed.title.clone(),
         kind: CardKind::Window,
         location: CardLocation::Drawer,
-        workspace_id: Some("default".to_string()),
+        workspace_id: Some(current_ws),
+        box_id: remembered_box_id.clone(),
+        box_entered_at: remembered_box_id.as_ref().map(|_| ts),
         sort_order: 0,
         pile_x: 24.0 + offset * 22.0,
         pile_y: 28.0 + offset * 34.0,
@@ -1014,12 +1074,19 @@ fn create_file_link_cards(
         let col = (slot % 4) as f64;
         let row = ((slot / 4) % 5) as f64;
 
+        let current_ws = state
+            .active_workspace_id
+            .lock()
+            .map(|w| w.clone())
+            .unwrap_or_else(|_| "default".to_string());
         let card = DrawerCard {
             id: format!("file-{}", Uuid::new_v4()),
             title: display_name.clone(),
             kind: CardKind::Drop,
             location: CardLocation::Drawer,
-            workspace_id: Some("default".to_string()),
+            workspace_id: Some(current_ws),
+        box_id: None,
+        box_entered_at: None,
             sort_order: 0,
             pile_x: 24.0 + col * 108.0,
             pile_y: 26.0 + row * 116.0,
@@ -1305,6 +1372,8 @@ async fn pin_card_to_desktop(
         _ => {}
     }
     card.location = CardLocation::Desktop;
+    card.box_id = None;
+    card.box_entered_at = None;
     card.updated_at = now_millis();
     {
         let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -1401,6 +1470,8 @@ async fn paste_clipboard_image(
             kind: CardKind::Pin,
             location: CardLocation::Drawer,
             workspace_id: None,
+            box_id: None,
+            box_entered_at: None,
             sort_order,
             pile_x,
             pile_y,
@@ -1541,6 +1612,8 @@ fn handle_universal_ole_drop(app: AppHandle, payload: OleDroppedPayload, from_be
                                     kind: CardKind::Pin,
                                     location: CardLocation::Drawer,
                                     workspace_id: None,
+                                    box_id: None,
+                                    box_entered_at: None,
                                     sort_order,
                                     pile_x,
                                     pile_y,
@@ -1604,6 +1677,8 @@ fn handle_universal_ole_drop(app: AppHandle, payload: OleDroppedPayload, from_be
                                 kind: CardKind::Pin,
                                 location: CardLocation::Drawer,
                                 workspace_id: None,
+                                box_id: None,
+                                box_entered_at: None,
                                 sort_order,
                                 pile_x,
                                 pile_y,
@@ -1661,6 +1736,8 @@ fn handle_universal_ole_drop(app: AppHandle, payload: OleDroppedPayload, from_be
                         kind: CardKind::Drop,
                         location: CardLocation::Drawer,
                         workspace_id: None,
+                        box_id: None,
+                        box_entered_at: None,
                         sort_order,
                         pile_x,
                         pile_y,
@@ -1706,6 +1783,8 @@ fn handle_universal_ole_drop(app: AppHandle, payload: OleDroppedPayload, from_be
                         kind: CardKind::Pin,
                         location: CardLocation::Drawer,
                         workspace_id: None,
+                        box_id: None,
+                        box_entered_at: None,
                         sort_order,
                         pile_x,
                         pile_y,
@@ -1924,6 +2003,8 @@ async fn add_web_link_card(
             kind: CardKind::Drop,
             location: CardLocation::Drawer,
             workspace_id: None,
+            box_id: None,
+            box_entered_at: None,
             sort_order,
             pile_x,
             pile_y,
@@ -1985,6 +2066,8 @@ async fn add_inline_image_card(
             kind: CardKind::Pin,
             location: CardLocation::Drawer,
             workspace_id: None,
+            box_id: None,
+            box_entered_at: None,
             sort_order,
             pile_x,
             pile_y,
@@ -2052,6 +2135,8 @@ fn create_pending_web_image_card(
             kind: CardKind::Pin,
             location: CardLocation::Drawer,
             workspace_id: None,
+            box_id: None,
+            box_entered_at: None,
             sort_order,
             pile_x,
             pile_y,
@@ -2571,6 +2656,15 @@ fn reconcile_stashed_windows(app: &AppHandle) -> usize {
             .collect()
     };
 
+    // Always prune released-window Box bindings once the user closes that window
+    if let Ok(mut map) = state.released_window_boxes.lock() {
+        if !map.is_empty() {
+            map.retain(|_, binding| {
+                inspect_window_live_state(&binding.identity) != WindowLiveState::ClosedOrChanged
+            });
+        }
+    }
+
     if window_cards.is_empty() {
         return 0;
     }
@@ -2709,19 +2803,30 @@ async fn restore_window_card(
         return Err(err);
     }
 
-    let orphan_hash = {
+    let (orphan_hash, prev_box_id) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        let thumb_hash = db
-            .get_card(&card_id)
-            .ok()
-            .flatten()
-            .and_then(|c| match c.payload {
-                CardPayload::Window { thumbnail_hash, .. } => thumbnail_hash,
-                _ => None,
-            });
+        let existing_card = db.get_card(&card_id).ok().flatten();
+        let prev_box_id = existing_card.as_ref().and_then(|c| c.box_id.clone());
+        let thumb_hash = existing_card.and_then(|c| match c.payload {
+            CardPayload::Window { thumbnail_hash, .. } => thumbnail_hash,
+            _ => None,
+        });
         let _ = db.delete_card(&card_id);
-        thumb_hash.filter(|h| !collect_live_blob_hashes(&db).contains(h))
+        let orphan = thumb_hash.filter(|h| !collect_live_blob_hashes(&db).contains(h));
+        (orphan, prev_box_id)
     };
+
+    if let Some(bid) = prev_box_id {
+        if let Ok(mut map) = state.released_window_boxes.lock() {
+            map.insert(
+                target_identity.hwnd,
+                ReleasedBoxBinding {
+                    box_id: bid,
+                    identity: target_identity.clone(),
+                },
+            );
+        }
+    }
 
     if let Some(hash) = orphan_hash {
         if let Ok(storage) = state.storage.lock() {
@@ -3035,6 +3140,454 @@ fn normalize_drawer_skin_id(raw: &str) -> &'static str {
 }
 
 #[tauri::command]
+fn list_workspaces(state: State<'_, AppState>) -> Result<Vec<WorkspaceInfo>, String> {
+    state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .list_workspaces()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_active_workspace(state: State<'_, AppState>) -> String {
+    state
+        .active_workspace_id
+        .lock()
+        .map(|w| w.clone())
+        .unwrap_or_else(|_| "default".to_string())
+}
+
+#[tauri::command]
+fn set_active_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: String,
+) -> Result<String, String> {
+    let trimmed = workspace_id.trim();
+    let target = if trimmed.is_empty() {
+        "default".to_string()
+    } else {
+        trimmed.to_string()
+    };
+    if let Ok(mut guard) = state.active_workspace_id.lock() {
+        *guard = target.clone();
+    }
+    state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .set_setting("active_workspace_id", &target)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("sidetray://workspace-changed", &target);
+    Ok(target)
+}
+
+#[tauri::command]
+fn create_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<WorkspaceInfo, String> {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err("工作区名称不能为空".to_string());
+    }
+    let id = format!("ws-{}", Uuid::new_v4());
+    let ws = state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .create_workspace(&id, clean, now_millis())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("sidetray://workspaces-changed", ());
+    Ok(ws)
+}
+
+#[tauri::command]
+fn rename_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<(), String> {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err("工作区名称不能为空".to_string());
+    }
+    state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .rename_workspace(&id, clean)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("sidetray://workspaces-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    if id == "default" {
+        return Err("默认工作区不可删除".to_string());
+    }
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.delete_workspace(&id).map_err(|e| e.to_string())?;
+    }
+    let switched_default = {
+        let mut active = state
+            .active_workspace_id
+            .lock()
+            .map_err(|e| e.to_string())?;
+        if *active == id {
+            *active = "default".to_string();
+            true
+        } else {
+            false
+        }
+    };
+    if switched_default {
+        if let Ok(db) = state.db.lock() {
+            let _ = db.set_setting("active_workspace_id", "default");
+        }
+        let _ = app.emit("sidetray://workspace-changed", "default");
+    }
+    let _ = app.emit("sidetray://workspaces-changed", ());
+    let _ = app.emit("sidetray://cards-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+fn move_cards_to_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    card_ids: Vec<String>,
+    workspace_id: String,
+) -> Result<usize, String> {
+    let target = if workspace_id.trim().is_empty() {
+        "default"
+    } else {
+        workspace_id.trim()
+    };
+    let moved = state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .move_cards_to_workspace(&card_ids, target)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("sidetray://cards-changed", ());
+    Ok(moved)
+}
+
+#[tauri::command]
+async fn restore_workspace_windows(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: String,
+) -> Result<usize, String> {
+    let target_ws = if workspace_id.trim().is_empty() {
+        "default".to_string()
+    } else {
+        workspace_id.trim().to_string()
+    };
+
+    let (journal_path, resource_journal_path) = {
+        let storage = state.storage.lock().map_err(|e| e.to_string())?;
+        (
+            storage.journal_path.clone(),
+            storage.resource_journal_path.clone(),
+        )
+    };
+
+    let targets: Vec<(String, WindowIdentity, Option<String>)> = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.list_cards()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter_map(|c| {
+                let ws = c.workspace_id.as_deref().unwrap_or("default");
+                if ws != target_ws {
+                    return None;
+                }
+                match c.payload {
+                    CardPayload::Window {
+                        identity,
+                        thumbnail_hash,
+                        ..
+                    } => Some((c.id, identity, thumbnail_hash)),
+                    _ => None,
+                }
+            })
+            .collect()
+    };
+
+    let mut restored = 0usize;
+    let mut removed_ids: Vec<(String, Option<String>)> = Vec::new();
+    for (card_id, identity, thumb_hash) in targets {
+        let auth = find_in_journal(&journal_path, identity.hwnd).unwrap_or(identity);
+        restore_process_resources(&resource_journal_path, auth.pid);
+        match restore_stashed_window(&auth, &journal_path) {
+            Ok(()) => {
+                restored += 1;
+                removed_ids.push((card_id, thumb_hash));
+            }
+            Err(_) => {
+                if inspect_window_live_state(&auth) == WindowLiveState::ClosedOrChanged {
+                    removed_ids.push((card_id, thumb_hash));
+                }
+            }
+        }
+    }
+
+    if !removed_ids.is_empty() {
+        let orphan_hashes: Vec<String> = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            let mut thumbs = Vec::new();
+            for (id, thumb) in removed_ids {
+                let _ = db.delete_card(&id);
+                if let Some(h) = thumb {
+                    thumbs.push(h);
+                }
+            }
+            if thumbs.is_empty() {
+                Vec::new()
+            } else {
+                let live = collect_live_blob_hashes(&db);
+                thumbs.into_iter().filter(|h| !live.contains(h)).collect()
+            }
+        };
+        if !orphan_hashes.is_empty() {
+            if let Ok(storage) = state.storage.lock() {
+                for h in orphan_hashes {
+                    let _ = storage.blobs.remove_by_hash(&h);
+                }
+            }
+        }
+        let _ = app.emit("sidetray://cards-changed", ());
+    }
+
+    Ok(restored)
+}
+
+#[tauri::command]
+fn list_boxes(state: State<'_, AppState>) -> Result<Vec<DrawerBox>, String> {
+    state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .list_boxes()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_box(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    pile_x: f64,
+    pile_y: f64,
+    z_index: i64,
+    card_ids: Vec<String>,
+) -> Result<DrawerBox, String> {
+    let clean = name.trim();
+    let final_name = if clean.is_empty() { "新建盒子" } else { clean };
+    let now = now_millis();
+    let b = DrawerBox {
+        id: format!("box-{}", Uuid::new_v4()),
+        name: final_name.to_string(),
+        pile_x,
+        pile_y,
+        z_index,
+        created_at: now,
+        updated_at: now,
+    };
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.upsert_box(&b).map_err(|e| e.to_string())?;
+        if !card_ids.is_empty() {
+            let _ = db.assign_cards_to_box(&card_ids, Some(&b.id), Some(now), now);
+        }
+    }
+    let _ = app.emit("sidetray://boxes-changed", ());
+    let _ = app.emit("sidetray://cards-changed", ());
+    Ok(b)
+}
+
+#[tauri::command]
+fn rename_box(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<(), String> {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err("盒子名称不能为空".to_string());
+    }
+    state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .rename_box(&id, clean, now_millis())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("sidetray://boxes-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+fn move_box(
+    state: State<'_, AppState>,
+    id: String,
+    pile_x: f64,
+    pile_y: f64,
+    z_index: i64,
+) -> Result<(), String> {
+    state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .move_box(&id, pile_x, pile_y, z_index, now_millis())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn assign_cards_to_box(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    card_ids: Vec<String>,
+    box_id: Option<String>,
+) -> Result<usize, String> {
+    let now = now_millis();
+    let entered_at = box_id.as_ref().map(|_| now);
+    let updated = state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .assign_cards_to_box(&card_ids, box_id.as_deref(), entered_at, now)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("sidetray://cards-changed", ());
+    let _ = app.emit("sidetray://boxes-changed", ());
+    Ok(updated)
+}
+
+#[tauri::command]
+fn dissolve_box(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .dissolve_box(&id, now_millis())
+        .map_err(|e| e.to_string())?;
+    if let Ok(mut map) = state.released_window_boxes.lock() {
+        map.retain(|_, binding| binding.box_id != id);
+    }
+    let _ = app.emit("sidetray://boxes-changed", ());
+    let _ = app.emit("sidetray://cards-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+async fn restore_box_windows(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    box_id: String,
+) -> Result<usize, String> {
+    let (journal_path, resource_journal_path) = {
+        let storage = state.storage.lock().map_err(|e| e.to_string())?;
+        (
+            storage.journal_path.clone(),
+            storage.resource_journal_path.clone(),
+        )
+    };
+
+    let targets: Vec<(String, WindowIdentity, Option<String>)> = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.list_cards()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter_map(|c| {
+                if c.box_id.as_deref() != Some(box_id.as_str()) {
+                    return None;
+                }
+                match c.payload {
+                    CardPayload::Window {
+                        identity,
+                        thumbnail_hash,
+                        ..
+                    } => Some((c.id, identity, thumbnail_hash)),
+                    _ => None,
+                }
+            })
+            .collect()
+    };
+
+    let mut restored = 0usize;
+    let mut removed_ids: Vec<(String, Option<String>)> = Vec::new();
+    for (card_id, identity, thumb_hash) in targets {
+        let auth = find_in_journal(&journal_path, identity.hwnd).unwrap_or(identity);
+        restore_process_resources(&resource_journal_path, auth.pid);
+        match restore_stashed_window(&auth, &journal_path) {
+            Ok(()) => {
+                restored += 1;
+                if let Ok(mut map) = state.released_window_boxes.lock() {
+                    map.insert(
+                        auth.hwnd,
+                        ReleasedBoxBinding {
+                            box_id: box_id.clone(),
+                            identity: auth.clone(),
+                        },
+                    );
+                }
+                removed_ids.push((card_id, thumb_hash));
+            }
+            Err(_) => {
+                if inspect_window_live_state(&auth) == WindowLiveState::ClosedOrChanged {
+                    removed_ids.push((card_id, thumb_hash));
+                }
+            }
+        }
+    }
+
+    if !removed_ids.is_empty() {
+        let orphan_hashes: Vec<String> = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            let mut thumbs = Vec::new();
+            for (id, thumb) in removed_ids {
+                let _ = db.delete_card(&id);
+                if let Some(h) = thumb {
+                    thumbs.push(h);
+                }
+            }
+            if thumbs.is_empty() {
+                Vec::new()
+            } else {
+                let live = collect_live_blob_hashes(&db);
+                thumbs.into_iter().filter(|h| !live.contains(h)).collect()
+            }
+        };
+        if !orphan_hashes.is_empty() {
+            if let Ok(storage) = state.storage.lock() {
+                for h in orphan_hashes {
+                    let _ = storage.blobs.remove_by_hash(&h);
+                }
+            }
+        }
+        let _ = app.emit("sidetray://cards-changed", ());
+        let _ = app.emit("sidetray://boxes-changed", ());
+    }
+
+    Ok(restored)
+}
+
+#[tauri::command]
 fn get_drawer_skin(state: State<'_, AppState>) -> String {
     let raw = state
         .db
@@ -3278,6 +3831,8 @@ async fn capture_region_commit(
             CardLocation::Drawer
         },
         workspace_id: Some("default".to_string()),
+        box_id: None,
+        box_entered_at: None,
         sort_order: 0,
         pile_x: 24.0 + offset * 22.0,
         pile_y: 28.0 + offset * 30.0,
@@ -3910,6 +4465,21 @@ pub fn run() {
             set_auto_open_on_stash,
             get_drawer_skin,
             set_drawer_skin,
+            list_workspaces,
+            get_active_workspace,
+            set_active_workspace,
+            create_workspace,
+            rename_workspace,
+            delete_workspace,
+            move_cards_to_workspace,
+            restore_workspace_windows,
+            list_boxes,
+            create_box,
+            rename_box,
+            move_box,
+            assign_cards_to_box,
+            dissolve_box,
+            restore_box_windows,
             get_onboarding_state,
             set_onboarding_state,
             reset_onboarding_state,
