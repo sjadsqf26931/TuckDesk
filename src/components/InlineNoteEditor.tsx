@@ -186,7 +186,7 @@ function InlineTodoInput({
         }
       }}
       placeholder="输入待办事项，回车确认..."
-      className={`min-w-0 flex-1 rounded bg-white px-1 text-stone-800 ring-1 ring-amber-600/50 outline-none ${
+      className={`note-todo-input min-w-0 flex-1 rounded bg-white px-1 text-stone-800 ring-1 ring-amber-600/50 outline-none ${
         compact ? "text-[11.5px] leading-5" : "text-[13px] leading-6"
       }`}
     />
@@ -473,12 +473,12 @@ export function InlineNoteEditor({
           <div key={`tasks-${blockIdx}`} className="my-0.5 shrink-0">
             {/* Top dashed divider with right-aligned "+" for this task group */}
             <div className="mb-1 flex items-center gap-1.5">
-              <div className="h-px flex-1 border-t border-dashed border-[#cbb99f]" />
+              <div className="note-todo-divider h-px flex-1 border-t border-dashed border-[#cbb99f]" />
               <button
                 type="button"
                 onClick={() => addTodoToBlock(blockIdx)}
                 title="在此任务区域添加待办"
-                className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[#8d7657] transition-colors hover:bg-[#efe4d2] hover:text-stone-900"
+                className="note-todo-add-btn flex h-4 w-4 shrink-0 items-center justify-center rounded text-[#8d7657] transition-colors hover:bg-[#efe4d2] hover:text-stone-900"
               >
                 <Plus className="h-3 w-3" />
               </button>
@@ -493,7 +493,7 @@ export function InlineNoteEditor({
                 return (
                   <div
                     key={`${item.id}-${itemIdx}`}
-                    className="group/todo flex items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:bg-[#f5ede0]/75"
+                    className="note-todo-row group/todo flex items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:bg-[#f5ede0]/75"
                   >
                     <button
                       type="button"
@@ -503,8 +503,8 @@ export function InlineNoteEditor({
                         compact ? "h-3.5 w-3.5" : "h-4 w-4"
                       } ${
                         item.checked
-                          ? "border-amber-700 bg-amber-700 text-white"
-                          : "border-stone-400 bg-white hover:border-amber-700"
+                          ? "note-todo-checkbox-checked border-amber-700 bg-amber-700 text-white"
+                          : "note-todo-checkbox border-stone-400 bg-white hover:border-amber-700"
                       }`}
                     >
                       {item.checked && (
@@ -543,8 +543,8 @@ export function InlineNoteEditor({
                             : "text-[13px] leading-6"
                         } ${
                           item.checked
-                            ? "text-stone-400 line-through"
-                            : "text-stone-800"
+                            ? "note-todo-text-done text-stone-400 line-through"
+                            : "note-todo-text text-stone-800"
                         }`}
                       >
                         {item.text || "（空白待办，双击编辑）"}
@@ -559,7 +559,7 @@ export function InlineNoteEditor({
                       }}
                       tabIndex={-1}
                       title="删除待办"
-                      className="rounded p-0.5 text-stone-300 opacity-0 transition-opacity group-hover/todo:opacity-100 hover:bg-stone-200/70 hover:text-stone-600"
+                      className="note-todo-del-btn rounded p-0.5 text-stone-300 opacity-0 transition-opacity group-hover/todo:opacity-100 hover:bg-stone-200/70 hover:text-stone-600"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -569,7 +569,7 @@ export function InlineNoteEditor({
             </div>
 
             {/* Bottom dashed divider closing this task group */}
-            <div className="mt-1.5 h-px w-full border-t border-dashed border-[#cbb99f]" />
+            <div className="note-todo-divider mt-1.5 h-px w-full border-t border-dashed border-[#cbb99f]" />
           </div>
         ),
       )}

@@ -24,6 +24,7 @@ interface BoxCardProps {
   items: DrawerCard[];
   isDropTarget?: boolean;
   onOpen: (boxId: string) => void;
+  onQuickOpenItem: (card: DrawerCard) => void;
   onBringToFront: (boxId: string, persist?: boolean) => void;
   onMove: (boxId: string, x: number, y: number, persist: boolean) => void;
   onRename: (boxId: string, name: string) => void;
@@ -100,6 +101,7 @@ export const BoxCard = memo(function BoxCard({
   items,
   isDropTarget = false,
   onOpen,
+  onQuickOpenItem,
   onBringToFront,
   onMove,
   onRename,
@@ -110,6 +112,7 @@ export const BoxCard = memo(function BoxCard({
   const boxRef = useRef<HTMLDivElement | null>(null);
   const glideRafRef = useRef<number | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
+  const openDelayTimerRef = useRef<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(box.name);
@@ -120,6 +123,10 @@ export const BoxCard = memo(function BoxCard({
       if (glideRafRef.current !== null) {
         window.cancelAnimationFrame(glideRafRef.current);
         glideRafRef.current = null;
+      }
+      if (openDelayTimerRef.current !== null) {
+        window.clearTimeout(openDelayTimerRef.current);
+        openDelayTimerRef.current = null;
       }
       dragCleanupRef.current?.();
       dragCleanupRef.current = null;
@@ -171,6 +178,24 @@ export const BoxCard = memo(function BoxCard({
       el.setPointerCapture(e.pointerId);
     } catch {
       // ignore
+    }
+
+    const clickedSlotEl = (e.target as HTMLElement).closest<HTMLElement>(
+      "[data-box-item-id]",
+    );
+    const clickedItemId = clickedSlotEl?.getAttribute("data-box-item-id") ?? null;
+
+    // Second click on an icon slot: cancel pending Box open and quick-launch the item directly!
+    if (clickedItemId && e.detail >= 2) {
+      if (openDelayTimerRef.current !== null) {
+        window.clearTimeout(openDelayTimerRef.current);
+        openDelayTimerRef.current = null;
+      }
+      const targetItem = items.find((it) => it.id === clickedItemId);
+      if (targetItem) {
+        onQuickOpenItem(targetItem);
+      }
+      return;
     }
 
     onBringToFront(box.id, false);
@@ -231,7 +256,18 @@ export const BoxCard = memo(function BoxCard({
 
       if (!moved) {
         if (boxRef.current) boxRef.current.style.transform = "";
-        onOpen(box.id);
+        if (clickedItemId) {
+          // Brief double-click grace window on icon slots so double-clicking launches the item directly
+          if (openDelayTimerRef.current !== null) {
+            window.clearTimeout(openDelayTimerRef.current);
+          }
+          openDelayTimerRef.current = window.setTimeout(() => {
+            openDelayTimerRef.current = null;
+            onOpen(box.id);
+          }, 220);
+        } else {
+          onOpen(box.id);
+        }
         return;
       }
 
@@ -426,8 +462,9 @@ export const BoxCard = memo(function BoxCard({
                   {visibleIcons.map((item) => (
                     <div
                       key={item.id}
-                      title={item.title}
-                      className="drawer-box-slot flex h-9 w-9 items-center justify-center overflow-hidden rounded-[8px] shadow-2xs"
+                      data-box-item-id={item.id}
+                      title={`${item.title}\n双击直接打开 / 释放`}
+                      className="drawer-box-slot flex h-9 w-9 items-center justify-center overflow-hidden rounded-[8px] shadow-2xs transition-transform duration-100 hover:scale-110 hover:ring-1 hover:ring-amber-400/75"
                     >
                       {renderMiniItemIcon(item)}
                     </div>

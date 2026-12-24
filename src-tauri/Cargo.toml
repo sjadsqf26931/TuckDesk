@@ -1,6 +1,6 @@
 [package]
 name = "side-tray"
-version = "1.0.0"
+version = "1.1.0"
 description = "Desktop sticker drawer and workflow hub"
 authors = ["SideTray"]
 edition = "2021"

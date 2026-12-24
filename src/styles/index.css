@@ -1477,3 +1477,127 @@
   border-color: rgba(181, 126, 34, 0.34);
   color: #5c1919;
 }
+
+
+/* =========================================================================
+   High-Contrast Note Tasks, Inputs & Header Controls for Dark Skins
+   (Industrial Steel & Cyberpunk 2077 — Drawer Cards + Desktop Pinned Notes)
+   ========================================================================= */
+
+/* --- Industrial Steel (Dark Slate) --- */
+[data-drawer-skin="steel"] .pile-card .note-todo-text,
+.desktop-sticker-note[data-drawer-skin="steel"] .note-todo-text {
+  color: #f1f5f9 !important;
+}
+[data-drawer-skin="steel"] .pile-card .note-todo-text-done,
+.desktop-sticker-note[data-drawer-skin="steel"] .note-todo-text-done {
+  color: #8b9bb0 !important;
+}
+[data-drawer-skin="steel"] .pile-card .note-todo-input,
+[data-drawer-skin="steel"] .pile-card input,
+.desktop-sticker-note[data-drawer-skin="steel"] .note-todo-input,
+.desktop-sticker-note[data-drawer-skin="steel"] input {
+  background-color: #1e242b !important;
+  color: #f8fafc !important;
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.55) !important;
+}
+[data-drawer-skin="steel"] .pile-card .note-todo-row:hover,
+.desktop-sticker-note[data-drawer-skin="steel"] .note-todo-row:hover {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+}
+[data-drawer-skin="steel"] .pile-card .note-todo-divider,
+.desktop-sticker-note[data-drawer-skin="steel"] .note-todo-divider {
+  border-color: rgba(148, 163, 184, 0.34) !important;
+}
+[data-drawer-skin="steel"] .pile-card .note-todo-checkbox,
+.desktop-sticker-note[data-drawer-skin="steel"] .note-todo-checkbox {
+  background-color: #20262d !important;
+  border-color: #8fa0b5 !important;
+}
+[data-drawer-skin="steel"] .pile-card .note-todo-checkbox-checked,
+.desktop-sticker-note[data-drawer-skin="steel"] .note-todo-checkbox-checked {
+  background-color: #38bdf8 !important;
+  border-color: #38bdf8 !important;
+  color: #0f172a !important;
+}
+[data-drawer-skin="steel"] .pile-card .note-todo-add-btn,
+[data-drawer-skin="steel"] .pile-card .note-todo-del-btn,
+[data-drawer-skin="steel"] .pile-card-header button,
+.desktop-sticker-note[data-drawer-skin="steel"] .note-todo-add-btn,
+.desktop-sticker-note[data-drawer-skin="steel"] .note-todo-del-btn {
+  color: #cbd5e1 !important;
+}
+[data-drawer-skin="steel"] .pile-card .note-todo-add-btn:hover,
+[data-drawer-skin="steel"] .pile-card .note-todo-del-btn:hover,
+[data-drawer-skin="steel"] .pile-card-header button:hover,
+.desktop-sticker-note[data-drawer-skin="steel"] .note-todo-add-btn:hover,
+.desktop-sticker-note[data-drawer-skin="steel"] .note-todo-del-btn:hover {
+  background-color: rgba(255, 255, 255, 0.14) !important;
+  color: #ffffff !important;
+}
+[data-drawer-skin="steel"] .pile-card-link span:last-child {
+  color: #93c5fd !important;
+}
+
+/* --- Cyberpunk 2077 (Dark Neon HUD) --- */
+[data-drawer-skin="cyberpunk"] .pile-card .note-todo-text,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .note-todo-text {
+  color: #e6fcff !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card .note-todo-text-done,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .note-todo-text-done {
+  color: rgba(126, 249, 255, 0.45) !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card .note-todo-input,
+[data-drawer-skin="cyberpunk"] .pile-card input,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .note-todo-input,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] input {
+  background-color: #091124 !important;
+  color: #ecfeff !important;
+  box-shadow: inset 0 0 0 1px rgba(0, 240, 255, 0.65) !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card .note-todo-row:hover,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .note-todo-row:hover {
+  background-color: rgba(0, 240, 255, 0.12) !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card .note-todo-divider,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .note-todo-divider {
+  border-color: rgba(0, 240, 255, 0.34) !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card .note-todo-checkbox,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .note-todo-checkbox {
+  background-color: #0b1326 !important;
+  border-color: rgba(0, 240, 255, 0.65) !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card .note-todo-checkbox-checked,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .note-todo-checkbox-checked {
+  background-color: #00f0ff !important;
+  border-color: #00f0ff !important;
+  color: #06101f !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card .note-todo-add-btn,
+[data-drawer-skin="cyberpunk"] .pile-card .note-todo-del-btn,
+[data-drawer-skin="cyberpunk"] .pile-card-header button,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .note-todo-add-btn,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .note-todo-del-btn {
+  color: #8beeff !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card .note-todo-add-btn:hover,
+[data-drawer-skin="cyberpunk"] .pile-card .note-todo-del-btn:hover,
+[data-drawer-skin="cyberpunk"] .pile-card-header button:hover,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .note-todo-add-btn:hover,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .note-todo-del-btn:hover {
+  background-color: rgba(0, 240, 255, 0.18) !important;
+  color: #ffffff !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card-link span:last-child {
+  color: #67e8f9 !important;
+}
+
+/* --- Dark Desktop Sticker Headers on Light-Body Skins (Walnut / Library / Carved) --- */
+.desktop-sticker-note[data-drawer-skin="walnut"] .desktop-sticker-header input,
+.desktop-sticker-note[data-drawer-skin="library"] .desktop-sticker-header input,
+.desktop-sticker-note[data-drawer-skin="carved"] .desktop-sticker-header input {
+  background-color: rgba(255, 250, 240, 0.94) !important;
+  color: #292524 !important;
+}

@@ -1106,6 +1106,26 @@ export function DrawerApp() {
     [hydrateFromBackend, showCopyToast],
   );
 
+  const handleQuickOpenBoxItem = useCallback(
+    (card: DrawerCard) => {
+      if (card.payload.type === "window") {
+        void restoreWindow(card.id);
+      } else if (card.payload.type === "drop_file") {
+        void ipcOpenFileLink(card.payload.file_path);
+      } else if (card.payload.type === "drop_text" && card.payload.is_url) {
+        void ipcOpenWebUrl(card.payload.content).catch((err) =>
+          showCopyToast(String(err)),
+        );
+      } else if (
+        card.payload.type === "pin_note" ||
+        card.payload.type === "pin_image"
+      ) {
+        togglePinToDesktop(card.id);
+      }
+    },
+    [restoreWindow, showCopyToast, togglePinToDesktop],
+  );
+
   const handleDissolveBox = useCallback(
     (boxId: string) => {
       void dissolveBox(boxId).then(() => {
@@ -1808,6 +1828,7 @@ export function DrawerApp() {
                       armedMergeTarget.id === box.id
                     }
                     onOpen={(bid) => setOpenBoxId(bid)}
+                    onQuickOpenItem={handleQuickOpenBoxItem}
                     onBringToFront={bringBoxToFront}
                     onMove={moveBoxInPile}
                     onRename={(bid, name) => void renameBox(bid, name)}
