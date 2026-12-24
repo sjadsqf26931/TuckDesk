@@ -4,10 +4,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use image::codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder};
 use image::{DynamicImage, ExtendedColorType, ImageEncoder};
 
-use crate::native::image_codec::decode_any_image_to_rgba;
+use crate::native::image_codec::{
+    decode_any_image_to_rgba, detect_animated_passthrough, validate_dimensions,
+};
 use crate::storage::blob_store::BlobStore;
 
-pub const MAX_IMAGE_DOWNLOAD_BYTES: usize = 15 * 1024 * 1024; // 15 MB safety cap
+pub const MAX_IMAGE_DOWNLOAD_BYTES: usize = 50 * 1024 * 1024; // 50 MB safety cap (supports high-res GIF/WebP)
 pub const IMAGE_ACCEPT_HEADER: &str =
     "image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml,image/x-icon,*/*;q=0.5";
 const THUMBNAIL_MAX_EDGE: u32 = 480;
@@ -76,7 +78,28 @@ pub fn decode_and_store_image_with_thumb(
         return Err("图片数据为空".to_string());
     }
     if bytes.len() > MAX_IMAGE_DOWNLOAD_BYTES {
-        return Err("图片体积超过 15MB 限制".to_string());
+        return Err("图片体积超过 50MB 限制".to_string());
+    }
+
+    // Preserve animated GIF / animated WebP natively so drawer & desktop stickers keep full animation
+    if let Some((ext, mime)) = detect_animated_passthrough(bytes) {
+        let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .map_err(|e| format!("无法读取动图格式: {e}"))?;
+        let (width, height) = reader
+            .into_dimensions()
+            .map_err(|e| format!("无法读取动图尺寸: {e}"))?;
+        validate_dimensions(width, height)?;
+        let (blob_hash, _) = blob_store
+            .put(bytes, ext)
+            .map_err(|e| format!("保存动图缓存失败: {e}"))?;
+        return Ok(StoredImage {
+            blob_hash,
+            thumbnail_blob_hash: None,
+            mime_type: mime.to_string(),
+            width,
+            height,
+        });
     }
 
     let decoded = decode_any_image_to_rgba(bytes)?;

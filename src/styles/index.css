@@ -171,6 +171,979 @@
     inset 0 1px 1.5px rgba(255, 250, 244, 0.26);
 }
 
+/* Signature exterior handles for skins 2-5 */
+.handle-walnut-arch {
+  border-color: #c89748;
+  background: linear-gradient(180deg, rgba(40, 24, 12, 0.18), rgba(20, 12, 6, 0.32));
+  box-shadow:
+    -2px 4px 10px rgba(20, 12, 6, 0.48),
+    inset 0 1px 1.5px rgba(255, 238, 194, 0.55),
+    inset 0 -1px 2px rgba(92, 60, 18, 0.65);
+}
+
+.handle-walnut-post {
+  background: linear-gradient(180deg, #e0b768 0%, #b58336 55%, #7a541d 100%);
+  box-shadow: 0 2px 4px rgba(18, 10, 4, 0.45);
+}
+
+.handle-steel-bar {
+  background: linear-gradient(90deg, #b8c2cc 0%, #eef2f6 38%, #9aa5b1 78%, #6d7782 100%);
+  box-shadow:
+    -2px 4px 9px rgba(10, 14, 18, 0.5),
+    inset 0 1px 1px rgba(255, 255, 255, 0.8);
+}
+
+.handle-steel-post {
+  background: linear-gradient(180deg, #8b95a1 0%, #565f69 55%, #373e46 100%);
+  box-shadow: 0 2px 4px rgba(10, 14, 18, 0.45);
+}
+
+.handle-library-pull {
+  border-color: #d2a14a;
+  background: linear-gradient(180deg, rgba(124, 78, 32, 0.22), rgba(74, 44, 16, 0.35));
+  box-shadow:
+    -2px 3px 9px rgba(42, 24, 10, 0.42),
+    inset 0 1px 1.5px rgba(255, 240, 198, 0.55);
+}
+
+.handle-library-plate {
+  background: linear-gradient(180deg, #e2b866 0%, #ba8838 55%, #845a1e 100%);
+  box-shadow: 0 2px 5px rgba(38, 22, 8, 0.4);
+}
+
+.handle-cream-strap {
+  border-color: #b87c4b;
+  background: linear-gradient(180deg, rgba(160, 104, 58, 0.14), rgba(116, 70, 34, 0.22));
+  box-shadow:
+    -2px 4px 9px rgba(84, 54, 28, 0.28),
+    inset 0 1px 1px rgba(255, 228, 196, 0.45);
+}
+
+.handle-cream-stud {
+  background: radial-gradient(circle at 35% 30%, #f5dca0 0%, #cfa14c 58%, #8f6724 100%);
+  box-shadow:
+    0 2px 4px rgba(68, 44, 18, 0.36),
+    inset 0 1px 1px rgba(255, 248, 224, 0.75);
+}
+
+/* Default oak hardware screws */
+.drawer-screw {
+  background: radial-gradient(circle at 35% 35%, #e7e5e4 0%, #a8a29e 55%, #57534e 100%);
+}
+
+/* =========================================================================
+   Skin 2: Walnut & Brass (黑胡桃黄铜 · 墨绿植绒毛毡内衬)
+   ========================================================================= */
+[data-drawer-skin="walnut"] .real-wood-floor {
+  background: linear-gradient(165deg, #253d33 0%, #1d3129 48%, #172720 82%, #121f1a 100%);
+  box-shadow:
+    inset 0 18px 26px -10px rgba(6, 12, 9, 0.52),
+    inset 0 -20px 28px -10px rgba(4, 10, 8, 0.58),
+    inset 16px 0 24px -10px rgba(6, 12, 9, 0.5),
+    inset -8px 0 16px -8px rgba(6, 12, 9, 0.35);
+}
+
+[data-drawer-skin="walnut"] .real-wood-wall-top {
+  background: linear-gradient(180deg, #523523 0%, #3d2618 52%, #2c1a10 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(212, 168, 118, 0.28),
+    0 3px 10px rgba(10, 6, 3, 0.42);
+}
+
+[data-drawer-skin="walnut"] .real-wood-wall-bottom {
+  background: linear-gradient(0deg, #3c2517 0%, #2e1c11 55%, #21130b 100%);
+  box-shadow:
+    inset 0 -1px 0 rgba(196, 152, 104, 0.2),
+    0 -3px 12px rgba(10, 6, 3, 0.45);
+}
+
+[data-drawer-skin="walnut"] .real-front-plate-right {
+  background: linear-gradient(90deg, #2b190f 0%, #462c1c 30%, #583825 62%, #3f2617 88%, #25150c 100%);
+  box-shadow:
+    -4px 0 16px rgba(10, 6, 3, 0.45),
+    3px 0 12px rgba(12, 8, 4, 0.36),
+    inset 1px 0 0 rgba(218, 174, 114, 0.28),
+    inset -1px 0 0 rgba(18, 10, 5, 0.65);
+}
+
+[data-drawer-skin="walnut"] .real-front-plate-left {
+  background: linear-gradient(270deg, #2b190f 0%, #462c1c 30%, #583825 62%, #3f2617 88%, #25150c 100%);
+  box-shadow:
+    4px 0 16px rgba(10, 6, 3, 0.45),
+    -3px 0 12px rgba(12, 8, 4, 0.36),
+    inset -1px 0 0 rgba(218, 174, 114, 0.28),
+    inset 1px 0 0 rgba(18, 10, 5, 0.65);
+}
+
+[data-drawer-skin="walnut"] .drawer-screw {
+  background: radial-gradient(circle at 35% 35%, #f5da96 0%, #c89746 58%, #7a541b 100%);
+}
+
+[data-drawer-skin="walnut"] .wood-peg-orb {
+  color: #f6e7c8;
+  background: radial-gradient(circle at 34% 28%, #d9ad5b 0%, #a97b32 52%, #75501a 90%, #593b12 100%);
+  box-shadow:
+    1px 4px 10px rgba(4, 10, 8, 0.48),
+    inset 0 1px 1.5px rgba(255, 240, 198, 0.6),
+    inset -1px -3px 6px rgba(42, 26, 8, 0.48);
+}
+
+[data-drawer-skin="walnut"] .wood-peg-orb:hover {
+  color: #fff8e8;
+}
+
+/* =========================================================================
+   Skin 3: Industrial Steel (工业冷轧钢 · 深炭灰防滑橡胶垫)
+   ========================================================================= */
+[data-drawer-skin="steel"] .real-wood-floor {
+  background: linear-gradient(165deg, #2b3138 0%, #23282e 48%, #1d2127 82%, #171b20 100%);
+  box-shadow:
+    inset 0 18px 26px -10px rgba(6, 9, 12, 0.55),
+    inset 0 -20px 28px -10px rgba(4, 7, 10, 0.6),
+    inset 16px 0 24px -10px rgba(6, 9, 12, 0.5),
+    inset -8px 0 16px -8px rgba(6, 9, 12, 0.35);
+}
+
+[data-drawer-skin="steel"] .real-wood-wall-top {
+  background: linear-gradient(180deg, #5c6672 0%, #47505a 52%, #353c45 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(226, 234, 242, 0.35),
+    0 3px 10px rgba(8, 12, 16, 0.45);
+}
+
+[data-drawer-skin="steel"] .real-wood-wall-bottom {
+  background: linear-gradient(0deg, #434b55 0%, #353c45 55%, #282e35 100%);
+  box-shadow:
+    inset 0 -1px 0 rgba(210, 220, 230, 0.2),
+    0 -3px 12px rgba(8, 12, 16, 0.48);
+}
+
+[data-drawer-skin="steel"] .real-front-plate-right {
+  background: linear-gradient(90deg, #323942 0%, #4b5561 30%, #5c6775 62%, #434c57 88%, #2a3038 100%);
+  box-shadow:
+    -4px 0 16px rgba(8, 12, 16, 0.45),
+    3px 0 12px rgba(8, 12, 16, 0.35),
+    inset 1px 0 0 rgba(226, 234, 244, 0.36),
+    inset -1px 0 0 rgba(18, 22, 28, 0.65);
+}
+
+[data-drawer-skin="steel"] .real-front-plate-left {
+  background: linear-gradient(270deg, #323942 0%, #4b5561 30%, #5c6775 62%, #434c57 88%, #2a3038 100%);
+  box-shadow:
+    4px 0 16px rgba(8, 12, 16, 0.45),
+    -3px 0 12px rgba(8, 12, 16, 0.35),
+    inset -1px 0 0 rgba(226, 234, 244, 0.36),
+    inset 1px 0 0 rgba(18, 22, 28, 0.65);
+}
+
+[data-drawer-skin="steel"] .drawer-screw {
+  background: radial-gradient(circle at 35% 35%, #eef2f6 0%, #98a3b0 55%, #434c56 100%);
+}
+
+[data-drawer-skin="steel"] .wood-peg-orb {
+  color: #e6edf5;
+  background: radial-gradient(circle at 34% 28%, #6c7785 0%, #4a535e 54%, #313840 90%, #252b32 100%);
+  box-shadow:
+    1px 4px 10px rgba(4, 8, 12, 0.5),
+    inset 0 1px 1.5px rgba(235, 242, 250, 0.45),
+    inset -1px -3px 6px rgba(14, 18, 24, 0.5);
+}
+
+[data-drawer-skin="steel"] .wood-peg-orb:hover {
+  color: #ffffff;
+}
+
+/* =========================================================================
+   Skin 4: Library Apothecary (图书馆索引柜 · 焦糖柚木 + 牛皮纸底)
+   ========================================================================= */
+[data-drawer-skin="library"] .real-wood-floor {
+  background: linear-gradient(165deg, #f3e8d2 0%, #ebdcc0 48%, #e1ceab 82%, #d7c19b 100%);
+  box-shadow:
+    inset 0 16px 24px -10px rgba(96, 58, 28, 0.26),
+    inset 0 -18px 26px -10px rgba(88, 52, 24, 0.32),
+    inset 14px 0 22px -10px rgba(92, 54, 24, 0.25),
+    inset -8px 0 16px -8px rgba(92, 54, 24, 0.16);
+}
+
+[data-drawer-skin="library"] .real-wood-wall-top {
+  background: linear-gradient(180deg, #9c6542 0%, #835032 52%, #6b3e24 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(246, 212, 174, 0.42),
+    0 3px 9px rgba(64, 34, 16, 0.28);
+}
+
+[data-drawer-skin="library"] .real-wood-wall-bottom {
+  background: linear-gradient(0deg, #7e4c2f 0%, #683c23 55%, #552f1a 100%);
+  box-shadow:
+    inset 0 -1px 0 rgba(232, 192, 152, 0.3),
+    0 -3px 10px rgba(58, 30, 14, 0.32);
+}
+
+[data-drawer-skin="library"] .real-front-plate-right {
+  background: linear-gradient(90deg, #693c23 0%, #885435 30%, #9b6442 62%, #7f4c2f 88%, #5e341d 100%);
+  box-shadow:
+    -4px 0 14px rgba(52, 28, 14, 0.32),
+    3px 0 10px rgba(58, 32, 16, 0.26),
+    inset 1px 0 0 rgba(252, 222, 184, 0.4),
+    inset -1px 0 0 rgba(52, 26, 12, 0.42);
+}
+
+[data-drawer-skin="library"] .real-front-plate-left {
+  background: linear-gradient(270deg, #693c23 0%, #885435 30%, #9b6442 62%, #7f4c2f 88%, #5e341d 100%);
+  box-shadow:
+    4px 0 14px rgba(52, 28, 14, 0.32),
+    -3px 0 10px rgba(58, 32, 16, 0.26),
+    inset -1px 0 0 rgba(252, 222, 184, 0.4),
+    inset 1px 0 0 rgba(52, 26, 12, 0.42);
+}
+
+[data-drawer-skin="library"] .drawer-screw {
+  background: radial-gradient(circle at 35% 35%, #fae2a0 0%, #d19d44 58%, #82591b 100%);
+}
+
+[data-drawer-skin="library"] .wood-peg-orb {
+  color: #fff6e4;
+  background: radial-gradient(circle at 34% 28%, #ba7c4c 0%, #935b34 54%, #6d3f21 90%, #583118 100%);
+  box-shadow:
+    1px 4px 9px rgba(68, 36, 16, 0.3),
+    inset 0 1px 1.5px rgba(255, 232, 198, 0.65),
+    inset -1px -3px 6px rgba(64, 34, 14, 0.38);
+}
+
+[data-drawer-skin="library"] .wood-peg-orb:hover {
+  color: #ffffff;
+}
+
+/* =========================================================================
+   Skin 5: Cream Lacquer (奶油法式烤漆 · 浅燕麦绒面 + 植鞣皮拉环)
+   ========================================================================= */
+[data-drawer-skin="cream"] .real-wood-floor {
+  background: linear-gradient(165deg, #fbf8f3 0%, #f5efe6 48%, #eee5d8 82%, #e6dbcb 100%);
+  box-shadow:
+    inset 0 16px 24px -10px rgba(128, 108, 86, 0.16),
+    inset 0 -18px 26px -10px rgba(116, 96, 74, 0.2),
+    inset 14px 0 22px -10px rgba(120, 100, 78, 0.16),
+    inset -8px 0 16px -8px rgba(120, 100, 78, 0.1);
+}
+
+[data-drawer-skin="cream"] .real-wood-wall-top {
+  background: linear-gradient(180deg, #fdfbf7 0%, #f2ebe0 52%, #e4d9c9 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 3px 8px rgba(108, 88, 66, 0.14);
+}
+
+[data-drawer-skin="cream"] .real-wood-wall-bottom {
+  background: linear-gradient(0deg, #ebe2d4 0%, #dfd3c2 55%, #d3c5b1 100%);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 252, 246, 0.7),
+    0 -3px 10px rgba(98, 78, 56, 0.16);
+}
+
+[data-drawer-skin="cream"] .real-front-plate-right {
+  background: linear-gradient(90deg, #dfd4c4 0%, #f2ebe1 30%, #faf6f0 62%, #eee5d9 88%, #d6c8b6 100%);
+  box-shadow:
+    -4px 0 14px rgba(84, 66, 46, 0.18),
+    3px 0 10px rgba(92, 74, 54, 0.14),
+    inset 1px 0 0 rgba(255, 255, 255, 0.9),
+    inset -1px 0 0 rgba(164, 138, 106, 0.35);
+}
+
+[data-drawer-skin="cream"] .real-front-plate-left {
+  background: linear-gradient(270deg, #dfd4c4 0%, #f2ebe1 30%, #faf6f0 62%, #eee5d9 88%, #d6c8b6 100%);
+  box-shadow:
+    4px 0 14px rgba(84, 66, 46, 0.18),
+    -3px 0 10px rgba(92, 74, 54, 0.14),
+    inset -1px 0 0 rgba(255, 255, 255, 0.9),
+    inset 1px 0 0 rgba(164, 138, 106, 0.35);
+}
+
+[data-drawer-skin="cream"] .drawer-screw {
+  background: radial-gradient(circle at 35% 35%, #f7e4b6 0%, #d4b06a 58%, #9a7838 100%);
+}
+
+[data-drawer-skin="cream"] .wood-peg-orb {
+  color: #8c6642;
+  background: radial-gradient(circle at 34% 28%, #ffffff 0%, #f5eee4 54%, #e3d6c4 90%, #d5c5af 100%);
+  box-shadow:
+    1px 4px 8px rgba(102, 82, 60, 0.18),
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.95),
+    inset -1px -3px 6px rgba(154, 128, 96, 0.22);
+}
+
+[data-drawer-skin="cream"] .wood-peg-orb:hover {
+  color: #5e4124;
+}
+
+/* =========================================================================
+   Signature Handles for Next-Gen & Artistic Skins (6-9)
+   ========================================================================= */
+.handle-cyber-bar {
+  background: linear-gradient(180deg, #0d1626 0%, #15253d 50%, #0d1626 100%);
+  border: 1px solid rgba(0, 240, 255, 0.78);
+  box-shadow:
+    0 0 12px rgba(0, 240, 255, 0.45),
+    -2px 3px 10px rgba(0, 0, 0, 0.65),
+    inset 0 0 6px rgba(0, 240, 255, 0.25);
+}
+
+.handle-cyber-post {
+  background: linear-gradient(90deg, #1b2436 0%, #ff2a85 55%, #161b2c 100%);
+  box-shadow: 0 0 8px rgba(255, 42, 133, 0.5);
+}
+
+.handle-liquid-capsule {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(186, 230, 253, 0.58) 45%,
+    rgba(216, 180, 254, 0.55) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(14px) saturate(180%);
+  box-shadow:
+    -2px 5px 14px rgba(56, 130, 196, 0.28),
+    inset 0 1px 2px rgba(255, 255, 255, 0.95),
+    inset 0 -2px 5px rgba(147, 197, 253, 0.42);
+}
+
+.handle-liquid-bridge {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.55),
+    rgba(186, 230, 253, 0.72)
+  );
+  border: 1px solid rgba(255, 255, 255, 0.65);
+}
+
+.handle-abstract-block {
+  box-shadow: -3px 3px 0 #111111;
+}
+
+.handle-carved-ring {
+  border-color: #d9a441;
+  background: radial-gradient(circle at 50% 50%, transparent 45%, rgba(62, 22, 10, 0.25) 100%);
+  box-shadow:
+    -2px 4px 10px rgba(32, 6, 6, 0.55),
+    inset 0 1px 2px rgba(255, 240, 190, 0.7),
+    inset 0 -1px 2px rgba(96, 56, 10, 0.7);
+}
+
+.handle-carved-stud {
+  background: radial-gradient(circle at 35% 30%, #fbe29d 0%, #d49c3d 55%, #7c4d12 100%);
+  box-shadow: 0 2px 5px rgba(32, 6, 6, 0.5);
+}
+
+/* =========================================================================
+   Skin 6: Cyberpunk 2077 (赛博朋克 · 碳纤机甲 + 霓虹激光网格底舱)
+   ========================================================================= */
+[data-drawer-skin="cyberpunk"] .real-wood-floor {
+  background-color: #090d18;
+  background-image:
+    linear-gradient(rgba(0, 240, 255, 0.065) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 240, 255, 0.065) 1px, transparent 1px),
+    radial-gradient(circle at 18% 12%, rgba(255, 42, 133, 0.14), transparent 48%),
+    radial-gradient(circle at 86% 88%, rgba(0, 240, 255, 0.14), transparent 52%);
+  background-size: 28px 28px, 28px 28px, 100% 100%, 100% 100%;
+  box-shadow:
+    inset 0 18px 28px -10px rgba(0, 240, 255, 0.14),
+    inset 0 -20px 28px -10px rgba(255, 42, 133, 0.16),
+    inset 16px 0 26px -10px rgba(0, 0, 0, 0.72);
+}
+
+[data-drawer-skin="cyberpunk"] .real-wood-wall-top {
+  background: linear-gradient(180deg, #1b2236 0%, #111626 70%, #0b0f1b 100%);
+  border-bottom: 1px solid rgba(0, 240, 255, 0.45);
+  box-shadow: 0 2px 12px rgba(0, 240, 255, 0.18);
+}
+
+[data-drawer-skin="cyberpunk"] .real-wood-wall-bottom {
+  background: linear-gradient(0deg, #1b2236 0%, #111626 70%, #0b0f1b 100%);
+  border-top: 1px solid rgba(255, 42, 133, 0.45);
+  box-shadow: 0 -2px 12px rgba(255, 42, 133, 0.18);
+}
+
+[data-drawer-skin="cyberpunk"] .real-front-plate-right,
+[data-drawer-skin="cyberpunk"] .real-front-plate-left {
+  background: linear-gradient(180deg, #121728 0%, #1d1532 50%, #101624 100%);
+  border-inline: 1px solid rgba(0, 240, 255, 0.45);
+  box-shadow:
+    0 0 16px rgba(0, 240, 255, 0.22),
+    inset 0 0 10px rgba(255, 42, 133, 0.18);
+}
+
+[data-drawer-skin="cyberpunk"] .drawer-screw {
+  background: radial-gradient(circle, #7ef9ff 0%, #00c4d4 55%, #0a3c4a 100%);
+  box-shadow: 0 0 5px rgba(0, 240, 255, 0.75);
+}
+
+[data-drawer-skin="cyberpunk"] .wood-peg-orb {
+  color: #7ef9ff;
+  background: radial-gradient(circle at 34% 28%, #1f2b44 0%, #111829 68%, #0a0e1a 100%);
+  border: 1px solid rgba(0, 240, 255, 0.55);
+  box-shadow:
+    0 0 12px rgba(0, 240, 255, 0.26),
+    inset 0 1px 2px rgba(0, 240, 255, 0.35);
+}
+
+[data-drawer-skin="cyberpunk"] .wood-peg-orb:hover {
+  color: #ffffff;
+  border-color: rgba(255, 42, 133, 0.85);
+  box-shadow: 0 0 14px rgba(255, 42, 133, 0.42);
+}
+
+/* =========================================================================
+   Skin 7: Surreal Liquid Glass (超现实液态玻璃 · 次世代冰透棱镜)
+   ========================================================================= */
+[data-drawer-skin="liquid"] .real-wood-floor {
+  background: linear-gradient(
+    145deg,
+    rgba(244, 250, 255, 0.66) 0%,
+    rgba(224, 242, 254, 0.56) 45%,
+    rgba(237, 233, 254, 0.58) 80%,
+    rgba(255, 255, 255, 0.64) 100%
+  );
+  backdrop-filter: blur(26px) saturate(190%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.92),
+    inset 0 -16px 28px -12px rgba(96, 165, 250, 0.22),
+    inset 14px 0 24px -12px rgba(192, 132, 252, 0.16);
+}
+
+[data-drawer-skin="liquid"] .real-wood-wall-top {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(186, 230, 253, 0.65) 50%,
+    rgba(233, 213, 255, 0.72) 100%
+  );
+  backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.85);
+}
+
+[data-drawer-skin="liquid"] .real-wood-wall-bottom {
+  background: linear-gradient(
+    90deg,
+    rgba(233, 213, 255, 0.7) 0%,
+    rgba(186, 230, 253, 0.66) 55%,
+    rgba(255, 255, 255, 0.78) 100%
+  );
+  backdrop-filter: blur(20px) saturate(180%);
+  border-top: 1px solid rgba(255, 255, 255, 0.85);
+}
+
+[data-drawer-skin="liquid"] .real-front-plate-right,
+[data-drawer-skin="liquid"] .real-front-plate-left {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(186, 230, 253, 0.62) 38%,
+    rgba(233, 213, 255, 0.65) 72%,
+    rgba(255, 255, 255, 0.84) 100%
+  );
+  backdrop-filter: blur(24px) saturate(200%);
+  border-inline: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 0 22px rgba(125, 211, 252, 0.3),
+    inset 1px 0 2px rgba(255, 255, 255, 0.96);
+}
+
+[data-drawer-skin="liquid"] .drawer-screw {
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #bae6fd 60%, #7dd3fc 100%);
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.9);
+}
+
+[data-drawer-skin="liquid"] .wood-peg-orb {
+  color: #1e3a5f;
+  background: radial-gradient(
+    circle at 32% 26%,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(224, 242, 254, 0.78) 58%,
+    rgba(196, 181, 253, 0.62) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  box-shadow:
+    0 6px 16px rgba(56, 130, 196, 0.2),
+    inset 0 1px 2px rgba(255, 255, 255, 0.95);
+}
+
+/* =========================================================================
+   Skin 8: Abstract Bauhaus (抽象派包豪斯 · 蒙德里安几何构成)
+   ========================================================================= */
+[data-drawer-skin="abstract"] .real-wood-floor {
+  background-color: #faf7f0;
+  background-image:
+    linear-gradient(rgba(17, 17, 17, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(17, 17, 17, 0.06) 1px, transparent 1px),
+    radial-gradient(circle at 86% 14%, rgba(250, 204, 21, 0.22) 0 46px, transparent 47px),
+    radial-gradient(circle at 14% 86%, rgba(29, 78, 216, 0.14) 0 54px, transparent 55px);
+  background-size: 36px 36px, 36px 36px, 100% 100%, 100% 100%;
+  box-shadow:
+    inset 0 14px 20px -10px rgba(17, 17, 17, 0.14),
+    inset 0 -14px 20px -10px rgba(17, 17, 17, 0.16);
+}
+
+[data-drawer-skin="abstract"] .real-wood-wall-top {
+  background: linear-gradient(90deg, #1d4ed8 0 28%, #111111 28% 29.2%, #faf7f0 29.2% 72%, #111111 72% 73.2%, #facc15 73.2% 100%);
+  border-bottom: 2px solid #111111;
+}
+
+[data-drawer-skin="abstract"] .real-wood-wall-bottom {
+  background: linear-gradient(90deg, #e11d48 0 34%, #111111 34% 35.2%, #faf7f0 35.2% 76%, #111111 76% 77.2%, #1d4ed8 77.2% 100%);
+  border-top: 2px solid #111111;
+}
+
+[data-drawer-skin="abstract"] .real-front-plate-right,
+[data-drawer-skin="abstract"] .real-front-plate-left {
+  background: linear-gradient(
+    180deg,
+    #e11d48 0 24%,
+    #111111 24% 24.6%,
+    #faf7f0 24.6% 52%,
+    #111111 52% 52.6%,
+    #facc15 52.6% 74%,
+    #111111 74% 74.6%,
+    #1d4ed8 74.6% 100%
+  );
+  border-inline: 2px solid #111111;
+  box-shadow: -3px 0 0 rgba(17, 17, 17, 0.18);
+}
+
+[data-drawer-skin="abstract"] .drawer-screw {
+  background: #111111;
+}
+
+[data-drawer-skin="abstract"] .wood-peg-orb {
+  color: #111111;
+  background: #facc15;
+  border: 2px solid #111111;
+  box-shadow: 2px 3px 0 #111111;
+}
+
+[data-drawer-skin="abstract"] .wood-peg-orb:hover {
+  background: #e11d48;
+  color: #ffffff;
+}
+
+/* =========================================================================
+   Skin 9: Chinese Carved Rosewood (中国红木镂雕 · 宫廷紫檀 + 雕花回纹宣纸)
+   ========================================================================= */
+[data-drawer-skin="carved"] .real-wood-floor {
+  background-color: #f3e6cc;
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      rgba(138, 36, 28, 0.038) 0 1px,
+      transparent 1px 14px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(180, 128, 42, 0.045) 0 1px,
+      transparent 1px 14px
+    ),
+    radial-gradient(circle at 50% 50%, rgba(255, 248, 232, 0.65), rgba(226, 202, 162, 0.55));
+  box-shadow:
+    inset 0 18px 26px -10px rgba(68, 16, 14, 0.34),
+    inset 0 -18px 26px -10px rgba(68, 16, 14, 0.38),
+    inset 16px 0 24px -10px rgba(68, 16, 14, 0.3),
+    inset 0 0 0 2px rgba(196, 144, 52, 0.32);
+}
+
+[data-drawer-skin="carved"] .real-wood-wall-top {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(218, 168, 72, 0.32) 0 2px,
+      transparent 2px 12px,
+      rgba(218, 168, 72, 0.16) 12px 14px,
+      transparent 14px 20px
+    ),
+    linear-gradient(180deg, #5e1717 0%, #440e0e 55%, #2f0808 100%);
+  border-bottom: 1.5px solid rgba(218, 168, 72, 0.65);
+  box-shadow: 0 3px 10px rgba(40, 6, 6, 0.42);
+}
+
+[data-drawer-skin="carved"] .real-wood-wall-bottom {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(218, 168, 72, 0.32) 0 2px,
+      transparent 2px 12px,
+      rgba(218, 168, 72, 0.16) 12px 14px,
+      transparent 14px 20px
+    ),
+    linear-gradient(0deg, #551414 0%, #3d0c0c 55%, #280606 100%);
+  border-top: 1.5px solid rgba(218, 168, 72, 0.65);
+  box-shadow: 0 -3px 10px rgba(40, 6, 6, 0.44);
+}
+
+[data-drawer-skin="carved"] .real-front-plate-right,
+[data-drawer-skin="carved"] .real-front-plate-left {
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(218, 168, 72, 0.24) 0 2px,
+      transparent 2px 18px,
+      rgba(218, 168, 72, 0.14) 18px 20px,
+      transparent 20px 32px
+    ),
+    linear-gradient(90deg, #2d0707 0%, #581515 35%, #6b1a1a 60%, #481010 88%, #260606 100%);
+  border-inline: 1.5px solid rgba(218, 168, 72, 0.58);
+  box-shadow:
+    -4px 0 16px rgba(36, 6, 6, 0.45),
+    inset 1px 0 0 rgba(248, 214, 132, 0.36);
+}
+
+[data-drawer-skin="carved"] .drawer-screw {
+  background: radial-gradient(circle at 35% 35%, #fce5a2 0%, #d49c3d 55%, #7c4d12 100%);
+}
+
+[data-drawer-skin="carved"] .wood-peg-orb {
+  color: #fce8b2;
+  background: radial-gradient(circle at 34% 28%, #8c2320 0%, #5e1312 60%, #3a0909 100%);
+  border: 1px solid rgba(218, 168, 72, 0.68);
+  box-shadow:
+    1px 4px 10px rgba(48, 10, 10, 0.42),
+    inset 0 1px 1.5px rgba(252, 224, 152, 0.55);
+}
+
+[data-drawer-skin="carved"] .wood-peg-orb:hover {
+  color: #ffffff;
+}
+
+/* =========================================================================
+   Adaptive Card & Note Styling Per Drawer Skin
+   ========================================================================= */
+
+/* Walnut & Brass: warm cream-parchment cards with antique brass accents */
+[data-drawer-skin="walnut"] .pile-card-note,
+[data-drawer-skin="walnut"] .pile-card-window {
+  background: #f9f3e6 !important;
+  border-color: #b9935a !important;
+  box-shadow: 0 10px 24px rgba(4, 10, 8, 0.46) !important;
+}
+[data-drawer-skin="walnut"] .pile-card-header {
+  border-bottom-color: rgba(185, 147, 90, 0.38) !important;
+}
+[data-drawer-skin="walnut"] .pile-card-badge {
+  background: #f0e3c6 !important;
+  color: #6b4a1b !important;
+  border-color: #d6b67c !important;
+}
+[data-drawer-skin="walnut"] .pile-card-file,
+[data-drawer-skin="walnut"] .pile-card-link {
+  background: #f7f0e2 !important;
+  border-color: #c29d63 !important;
+  box-shadow: 0 8px 18px rgba(4, 10, 8, 0.4) !important;
+}
+
+/* Industrial Steel: dark slate tactical cards with crisp light text */
+[data-drawer-skin="steel"] .pile-card-note,
+[data-drawer-skin="steel"] .pile-card-window,
+[data-drawer-skin="steel"] .pile-card-file,
+[data-drawer-skin="steel"] .pile-card-link {
+  background: #2e353e !important;
+  border-color: #505b68 !important;
+  color: #e6edf5 !important;
+  box-shadow: 0 10px 24px rgba(4, 8, 12, 0.5) !important;
+}
+[data-drawer-skin="steel"] .pile-card-header {
+  border-bottom-color: rgba(148, 163, 184, 0.24) !important;
+}
+[data-drawer-skin="steel"] .pile-card-badge {
+  background: #3d4652 !important;
+  color: #cbd5e1 !important;
+  border-color: #586575 !important;
+}
+[data-drawer-skin="steel"] .pile-card-title,
+[data-drawer-skin="steel"] .pile-card textarea,
+[data-drawer-skin="steel"] .pile-card input {
+  color: #eef3f8 !important;
+}
+[data-drawer-skin="steel"] .pile-card textarea::placeholder,
+[data-drawer-skin="steel"] .pile-card input::placeholder {
+  color: rgba(186, 198, 212, 0.52) !important;
+}
+[data-drawer-skin="steel"] .pile-card-icon-well {
+  background: #232930 !important;
+}
+
+/* Library Apothecary: vintage index-card parchment with subtle ruled tone */
+[data-drawer-skin="library"] .pile-card-note,
+[data-drawer-skin="library"] .pile-card-window {
+  background: #fdf6e6 !important;
+  border-color: #cfa976 !important;
+}
+[data-drawer-skin="library"] .pile-card-header {
+  border-bottom-color: rgba(186, 136, 72, 0.35) !important;
+}
+[data-drawer-skin="library"] .pile-card-badge {
+  background: #f5e5c4 !important;
+  color: #784421 !important;
+  border-color: #d9b27a !important;
+}
+
+/* Cream Lacquer: ultra-soft rounded milk-white cards with champagne trim */
+[data-drawer-skin="cream"] .pile-card-note,
+[data-drawer-skin="cream"] .pile-card-window {
+  background: #fffefd !important;
+  border-color: #e5d8c8 !important;
+  border-radius: 10px !important;
+}
+[data-drawer-skin="cream"] .pile-card-badge {
+  background: #faf2e6 !important;
+  color: #8c6642 !important;
+  border-color: #e8d8c4 !important;
+}
+
+/* Cyberpunk 2077: dark translucent HUD cards with cyan/magenta neon borders */
+[data-drawer-skin="cyberpunk"] .pile-card-note,
+[data-drawer-skin="cyberpunk"] .pile-card-window,
+[data-drawer-skin="cyberpunk"] .pile-card-file,
+[data-drawer-skin="cyberpunk"] .pile-card-link {
+  background: rgba(15, 21, 36, 0.9) !important;
+  border-color: rgba(0, 240, 255, 0.5) !important;
+  color: #dff9ff !important;
+  backdrop-filter: blur(10px);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.62),
+    0 0 12px rgba(0, 240, 255, 0.14) !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card-header {
+  border-bottom-color: rgba(0, 240, 255, 0.25) !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card-badge {
+  background: rgba(255, 42, 133, 0.18) !important;
+  color: #ff77b7 !important;
+  border-color: rgba(255, 42, 133, 0.55) !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card-title,
+[data-drawer-skin="cyberpunk"] .pile-card textarea,
+[data-drawer-skin="cyberpunk"] .pile-card input {
+  color: #e2fbff !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card textarea::placeholder,
+[data-drawer-skin="cyberpunk"] .pile-card input::placeholder {
+  color: rgba(126, 249, 255, 0.45) !important;
+}
+[data-drawer-skin="cyberpunk"] .pile-card-icon-well {
+  background: rgba(0, 240, 255, 0.1) !important;
+  border: 1px solid rgba(0, 240, 255, 0.25);
+}
+
+/* Surreal Liquid Glass: translucent frosted crystal cards */
+[data-drawer-skin="liquid"] .pile-card-note,
+[data-drawer-skin="liquid"] .pile-card-window,
+[data-drawer-skin="liquid"] .pile-card-file,
+[data-drawer-skin="liquid"] .pile-card-link {
+  background: rgba(255, 255, 255, 0.72) !important;
+  border-color: rgba(255, 255, 255, 0.92) !important;
+  border-radius: 12px !important;
+  backdrop-filter: blur(16px) saturate(180%);
+  box-shadow:
+    0 10px 26px rgba(56, 130, 196, 0.18),
+    inset 0 1px 1px rgba(255, 255, 255, 0.95) !important;
+}
+[data-drawer-skin="liquid"] .pile-card-header {
+  border-bottom-color: rgba(148, 197, 248, 0.35) !important;
+}
+[data-drawer-skin="liquid"] .pile-card-badge {
+  background: rgba(224, 242, 254, 0.78) !important;
+  color: #0369a1 !important;
+  border-color: rgba(125, 211, 252, 0.7) !important;
+}
+
+/* Abstract Bauhaus: bold crisp black-bordered neo-brutalist gallery cards */
+[data-drawer-skin="abstract"] .pile-card-note,
+[data-drawer-skin="abstract"] .pile-card-window,
+[data-drawer-skin="abstract"] .pile-card-file,
+[data-drawer-skin="abstract"] .pile-card-link {
+  background: #ffffff !important;
+  border: 2px solid #111111 !important;
+  border-radius: 2px !important;
+  box-shadow: 4px 4px 0 #111111 !important;
+}
+[data-drawer-skin="abstract"] .pile-card-header {
+  border-bottom: 2px solid #111111 !important;
+  background: #fef9c3 !important;
+}
+[data-drawer-skin="abstract"] .pile-card-badge {
+  background: #1d4ed8 !important;
+  color: #ffffff !important;
+  border: 1.5px solid #111111 !important;
+  border-radius: 0 !important;
+}
+
+/* Chinese Carved Rosewood: xuan-paper stationery cards with cinnabar seal badge & gold trim */
+[data-drawer-skin="carved"] .pile-card-note,
+[data-drawer-skin="carved"] .pile-card-window,
+[data-drawer-skin="carved"] .pile-card-file,
+[data-drawer-skin="carved"] .pile-card-link {
+  background: linear-gradient(180deg, #fcf6e8 0%, #f6ebd4 100%) !important;
+  border-color: #c4923e !important;
+  box-shadow:
+    0 8px 20px rgba(68, 16, 14, 0.24),
+    inset 0 0 0 1px rgba(196, 146, 62, 0.28) !important;
+}
+[data-drawer-skin="carved"] .pile-card-header {
+  border-bottom-color: rgba(180, 56, 44, 0.28) !important;
+}
+[data-drawer-skin="carved"] .pile-card-badge {
+  background: #a32620 !important;
+  color: #fff6e0 !important;
+  border-color: #7d1814 !important;
+}
+
+/* =========================================================================
+   Desktop Pinned Notes & Pinned Screenshots — Synced Across All 9 Skins
+   ========================================================================= */
+
+/* Walnut & Brass */
+.desktop-sticker-note[data-drawer-skin="walnut"] {
+  background: #f9f3e6 !important;
+  border-color: #b9935a !important;
+}
+.desktop-sticker-note[data-drawer-skin="walnut"] .desktop-sticker-header {
+  background: linear-gradient(180deg, #4b301f 0%, #362114 100%) !important;
+  border-bottom-color: #b9935a !important;
+}
+.desktop-sticker-note[data-drawer-skin="walnut"] .desktop-sticker-header,
+.desktop-sticker-note[data-drawer-skin="walnut"] .desktop-sticker-title,
+.desktop-sticker-note[data-drawer-skin="walnut"] .desktop-sticker-header button {
+  color: #f6e7c8 !important;
+}
+.desktop-sticker-image[data-drawer-skin="walnut"] {
+  border-color: #b9935a !important;
+}
+
+/* Industrial Steel */
+.desktop-sticker-note[data-drawer-skin="steel"] {
+  background: #2b3139 !important;
+  border-color: #556170 !important;
+  color: #e6edf5 !important;
+}
+.desktop-sticker-note[data-drawer-skin="steel"] .desktop-sticker-header {
+  background: linear-gradient(180deg, #47505b 0%, #363d46 100%) !important;
+  border-bottom-color: #5a6675 !important;
+}
+.desktop-sticker-note[data-drawer-skin="steel"] .desktop-sticker-title,
+.desktop-sticker-note[data-drawer-skin="steel"] .desktop-sticker-header button,
+.desktop-sticker-note[data-drawer-skin="steel"] textarea,
+.desktop-sticker-note[data-drawer-skin="steel"] input {
+  color: #eef3f8 !important;
+}
+.desktop-sticker-note[data-drawer-skin="steel"] textarea::placeholder,
+.desktop-sticker-note[data-drawer-skin="steel"] input::placeholder {
+  color: rgba(186, 198, 212, 0.5) !important;
+}
+.desktop-sticker-image[data-drawer-skin="steel"] {
+  border-color: #5c6775 !important;
+}
+
+/* Library Apothecary */
+.desktop-sticker-note[data-drawer-skin="library"] {
+  background: #fdf6e6 !important;
+  border-color: #c89b62 !important;
+}
+.desktop-sticker-note[data-drawer-skin="library"] .desktop-sticker-header {
+  background: linear-gradient(180deg, #8c5838 0%, #714327 100%) !important;
+  border-bottom-color: #c89b62 !important;
+}
+.desktop-sticker-note[data-drawer-skin="library"] .desktop-sticker-title,
+.desktop-sticker-note[data-drawer-skin="library"] .desktop-sticker-header button {
+  color: #fdf2dc !important;
+}
+.desktop-sticker-image[data-drawer-skin="library"] {
+  border-color: #9b6442 !important;
+}
+
+/* Cream Lacquer */
+.desktop-sticker-note[data-drawer-skin="cream"] {
+  background: #fffefd !important;
+  border-color: #e2d4c2 !important;
+}
+.desktop-sticker-note[data-drawer-skin="cream"] .desktop-sticker-header {
+  background: linear-gradient(180deg, #faf5ee 0%, #f1e8db 100%) !important;
+  border-bottom-color: #e6d9c8 !important;
+}
+.desktop-sticker-image[data-drawer-skin="cream"] {
+  border-color: #dfd2c0 !important;
+}
+
+/* Cyberpunk 2077 */
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] {
+  background: rgba(12, 17, 30, 0.94) !important;
+  border-color: rgba(0, 240, 255, 0.65) !important;
+  color: #dff9ff !important;
+}
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .desktop-sticker-header {
+  background: linear-gradient(90deg, #12182b 0%, #241438 60%, #10192b 100%) !important;
+  border-bottom-color: rgba(0, 240, 255, 0.45) !important;
+}
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .desktop-sticker-title,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] .desktop-sticker-header button,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] textarea,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] input {
+  color: #e2fbff !important;
+}
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] textarea::placeholder,
+.desktop-sticker-note[data-drawer-skin="cyberpunk"] input::placeholder {
+  color: rgba(126, 249, 255, 0.48) !important;
+}
+.desktop-sticker-image[data-drawer-skin="cyberpunk"] {
+  border-color: rgba(0, 240, 255, 0.85) !important;
+  box-shadow: 0 0 18px rgba(0, 240, 255, 0.35) !important;
+}
+
+/* Surreal Liquid Glass */
+.desktop-sticker-note[data-drawer-skin="liquid"] {
+  background: rgba(246, 251, 255, 0.78) !important;
+  border-color: rgba(255, 255, 255, 0.92) !important;
+  backdrop-filter: blur(20px) saturate(180%);
+}
+.desktop-sticker-note[data-drawer-skin="liquid"] .desktop-sticker-header {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.78) 0%, rgba(224, 242, 254, 0.72) 100%) !important;
+  border-bottom-color: rgba(147, 197, 253, 0.45) !important;
+}
+.desktop-sticker-image[data-drawer-skin="liquid"] {
+  border-color: rgba(255, 255, 255, 0.88) !important;
+}
+
+/* Abstract Bauhaus */
+.desktop-sticker-note[data-drawer-skin="abstract"] {
+  background: #ffffff !important;
+  border: 2px solid #111111 !important;
+}
+.desktop-sticker-note[data-drawer-skin="abstract"] .desktop-sticker-header {
+  background: #facc15 !important;
+  border-bottom: 2px solid #111111 !important;
+}
+.desktop-sticker-note[data-drawer-skin="abstract"] .desktop-sticker-title,
+.desktop-sticker-note[data-drawer-skin="abstract"] .desktop-sticker-header button {
+  color: #111111 !important;
+}
+.desktop-sticker-image[data-drawer-skin="abstract"] {
+  border-color: #111111 !important;
+}
+
+/* Chinese Carved Rosewood */
+.desktop-sticker-note[data-drawer-skin="carved"] {
+  background: linear-gradient(180deg, #fcf6e8 0%, #f5ead2 100%) !important;
+  border-color: #c4923e !important;
+}
+.desktop-sticker-note[data-drawer-skin="carved"] .desktop-sticker-header {
+  background: linear-gradient(180deg, #5e1717 0%, #3f0c0c 100%) !important;
+  border-bottom-color: #d49c3d !important;
+}
+.desktop-sticker-note[data-drawer-skin="carved"] .desktop-sticker-title,
+.desktop-sticker-note[data-drawer-skin="carved"] .desktop-sticker-header button {
+  color: #fce8b2 !important;
+}
+.desktop-sticker-image[data-drawer-skin="carved"] {
+  border-color: #6b1a1a !important;
+}
+
 /* Soft realistic depth shadow under the inset box (only on the box itself, never on transparent shell) */
 .real-box-shadow {
   box-shadow:

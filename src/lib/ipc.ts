@@ -295,6 +295,27 @@ export async function ipcExportNoteFile(
   return invoke<string | null>("export_note_file", { title, content, format });
 }
 
+export type DrawerSkinId =
+  | "oak"
+  | "walnut"
+  | "steel"
+  | "library"
+  | "cream"
+  | "cyberpunk"
+  | "liquid"
+  | "abstract"
+  | "carved";
+
+export async function ipcGetDrawerSkin(): Promise<DrawerSkinId> {
+  if (!isTauriRuntime()) return "oak";
+  return invoke<DrawerSkinId>("get_drawer_skin");
+}
+
+export async function ipcSetDrawerSkin(skin: DrawerSkinId): Promise<DrawerSkinId> {
+  if (!isTauriRuntime()) return skin;
+  return invoke<DrawerSkinId>("set_drawer_skin", { skin });
+}
+
 export async function ipcSetManualSilent(silent: boolean): Promise<boolean> {
   if (!isTauriRuntime()) return silent;
   return invoke<boolean>("set_manual_silent", { silent });

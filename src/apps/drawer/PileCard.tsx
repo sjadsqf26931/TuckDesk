@@ -1060,7 +1060,7 @@ export const PileCard = memo(function PileCard({
                   ? `translate3d(${batchDragDelta.dx}px, ${batchDragDelta.dy}px, 0) scale(1.03)`
                   : "scale(1)",
             }}
-            className={`group pile-card ${flyClass} ${
+            className={`group pile-card pile-card-file ${flyClass} ${
               dragging ? "dragging cursor-grabbing" : "cursor-grab"
             } absolute flex w-[92px] flex-col items-center rounded-2xl border px-2 pt-2.5 pb-2 select-none ${
               isMissing
@@ -1092,7 +1092,7 @@ export const PileCard = memo(function PileCard({
             )}
 
             <div
-              className={`mb-1.5 flex h-12 w-12 items-center justify-center rounded-xl bg-[#f5efe4] shadow-inner ${
+              className={`pile-card-icon-well mb-1.5 flex h-12 w-12 items-center justify-center rounded-xl bg-[#f5efe4] shadow-inner ${
                 isMissing ? "grayscale opacity-50" : ""
               }`}
             >
@@ -1110,7 +1110,7 @@ export const PileCard = memo(function PileCard({
               )}
             </div>
 
-            <span className="line-clamp-2 w-full break-all text-center text-[11px] leading-tight font-medium text-stone-800">
+            <span className="pile-card-title line-clamp-2 w-full break-all text-center text-[11px] leading-tight font-medium text-stone-800">
               {filePayload.display_name}
             </span>
           </div>
@@ -1210,7 +1210,7 @@ export const PileCard = memo(function PileCard({
                   ? `translate3d(${batchDragDelta.dx}px, ${batchDragDelta.dy}px, 0) scale(1.03)`
                   : "scale(1)",
             }}
-            className={`group pile-card ${flyClass} ${
+            className={`group pile-card pile-card-link ${flyClass} ${
               dragging ? "dragging cursor-grabbing" : "cursor-grab"
             } absolute flex w-[112px] flex-col items-center rounded-2xl border border-[#d6e0ea] bg-[#fbfdff]/95 px-2.5 pt-2.5 pb-2 select-none ${
               isMultiSelected
@@ -1232,7 +1232,7 @@ export const PileCard = memo(function PileCard({
               />
             )}
 
-            <div className="mb-1.5 flex h-11 w-11 items-center justify-center rounded-xl bg-sky-50 text-sky-700 shadow-inner">
+            <div className="pile-card-icon-well mb-1.5 flex h-11 w-11 items-center justify-center rounded-xl bg-sky-50 text-sky-700 shadow-inner">
               {card.payload.icon_hash && blobImageUrl(card.payload.icon_hash) ? (
                 <img
                   src={blobImageUrl(card.payload.icon_hash) ?? undefined}
@@ -1246,7 +1246,7 @@ export const PileCard = memo(function PileCard({
               )}
             </div>
 
-            <span className="line-clamp-2 w-full break-words text-center text-[11px] leading-tight font-medium text-stone-800">
+            <span className="pile-card-title line-clamp-2 w-full break-words text-center text-[11px] leading-tight font-medium text-stone-800">
               {card.title}
             </span>
             <span className="mt-0.5 w-full truncate text-center text-[9.5px] text-sky-700/80">
@@ -1354,7 +1354,7 @@ export const PileCard = memo(function PileCard({
                   : `rotate(${card.rotation}deg)`,
             } as React.CSSProperties
           }
-          className={`group pile-card ${flyClass} ${
+          className={`group pile-card ${isNoteCard ? "pile-card-note" : isImageCard ? "pile-card-image" : "pile-card-window"} ${flyClass} ${
             isNoteCard ? "flex flex-col" : ""
           } ${isInteracting ? "dragging" : ""} ${
             rotating
@@ -1436,7 +1436,7 @@ export const PileCard = memo(function PileCard({
           )}
 
           {!isImageCard && (
-            <div className="flex items-center justify-between gap-2 border-b border-stone-200/80 px-2.5 py-1.5">
+            <div className="pile-card-header flex items-center justify-between gap-2 border-b border-stone-200/80 px-2.5 py-1.5">
             <div className="flex min-w-0 items-center gap-1.5">
               {card.payload.type === "window" && card.payload.icon_data_url && (
                 <img
@@ -1448,7 +1448,7 @@ export const PileCard = memo(function PileCard({
                 />
               )}
               <span
-                className={`inline-flex shrink-0 items-center gap-1 rounded-[3px] px-1.5 py-0.5 text-[10px] font-medium ${meta.badge}`}
+                className={`pile-card-badge inline-flex shrink-0 items-center gap-1 rounded-[3px] px-1.5 py-0.5 text-[10px] font-medium ${meta.badge}`}
               >
                 <Icon className="h-2.5 w-2.5" />
                 {meta.label}
@@ -1486,7 +1486,7 @@ export const PileCard = memo(function PileCard({
                       ? "按住拖动卡片，双击修改标题"
                       : card.title
                   }
-                  className="truncate text-xs font-medium text-stone-800"
+                  className="pile-card-title truncate text-xs font-medium text-stone-800"
                 >
                   {card.title}
                 </span>

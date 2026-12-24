@@ -121,6 +121,44 @@ pub fn sniff_mime_type(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
+/// Detect animated image containers (GIF / animated WebP) that should be stored verbatim
+/// in `BlobStore` so WebView2 renders them with full animation in both drawer and desktop stickers.
+pub fn detect_animated_passthrough(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    // GIF87a / GIF89a: preserve native .gif
+    if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+        return Some(("gif", "image/gif"));
+    }
+
+    // Animated WebP: RIFF....WEBP with VP8X animation flag (bit 1 = 0x02) or ANIM chunk
+    if bytes.len() >= 30 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        if &bytes[12..16] == b"VP8X" && (bytes[20] & 0x02) != 0 {
+            return Some(("webp", "image/webp"));
+        }
+        // Scan first few RIFF chunks for ANIM
+        let mut pos = 12usize;
+        let limit = bytes.len().min(4096);
+        while pos + 8 <= limit {
+            let chunk_id = &bytes[pos..pos + 4];
+            if chunk_id == b"ANIM" {
+                return Some(("webp", "image/webp"));
+            }
+            let chunk_len = u32::from_le_bytes([
+                bytes[pos + 4],
+                bytes[pos + 5],
+                bytes[pos + 6],
+                bytes[pos + 7],
+            ]) as usize;
+            let padded = chunk_len + (chunk_len & 1);
+            pos = match pos.checked_add(8).and_then(|p| p.checked_add(padded)) {
+                Some(next) if next > pos => next,
+                _ => break,
+            };
+        }
+    }
+
+    None
+}
+
 fn format_to_mime(fmt: ImageFormat) -> &'static str {
     match fmt {
         ImageFormat::Png => "image/png",

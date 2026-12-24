@@ -37,12 +37,31 @@ impl BlobStore {
         self.root.join(prefix).join(format!("{hash}.{ext}"))
     }
 
+    /// Resolve a blob by hash across all supported image extensions and return `(path, mime_type)`.
+    pub fn resolve_any(&self, hash: &str) -> Option<(PathBuf, &'static str)> {
+        let prefix = if hash.len() >= 2 { &hash[..2] } else { "00" };
+        let dir = self.root.join(prefix);
+        for (ext, mime) in [
+            ("gif", "image/gif"),
+            ("webp", "image/webp"),
+            ("png", "image/png"),
+            ("jpg", "image/jpeg"),
+            ("jpeg", "image/jpeg"),
+        ] {
+            let p = dir.join(format!("{hash}.{ext}"));
+            if p.exists() {
+                return Some((p, mime));
+            }
+        }
+        None
+    }
+
     /// Remove a specific blob by hash (all common extensions) and prune its prefix dir if empty.
     pub fn remove_by_hash(&self, hash: &str) -> bool {
         let prefix = if hash.len() >= 2 { &hash[..2] } else { "00" };
         let dir = self.root.join(prefix);
         let mut removed = false;
-        for ext in ["png", "webp", "jpg", "jpeg", "tmp"] {
+        for ext in ["png", "gif", "webp", "jpg", "jpeg", "tmp"] {
             let p = dir.join(format!("{hash}.{ext}"));
             if p.exists() && fs::remove_file(&p).is_ok() {
                 removed = true;

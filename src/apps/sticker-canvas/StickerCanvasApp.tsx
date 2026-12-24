@@ -20,12 +20,19 @@ import {
   ipcCopyCardImageToClipboard,
   ipcExportNoteFile,
   ipcGetCard,
+  ipcGetDrawerSkin,
   ipcSetStickerClickThrough,
   ipcUnpinCardToDrawer,
   ipcUpsertCard,
   isTauriRuntime,
   onTauriEvent,
+  type DrawerSkinId,
 } from "@/lib/ipc";
+import {
+  cacheDrawerSkin,
+  loadCachedDrawerSkin,
+  normalizeDrawerSkin,
+} from "@/lib/drawerSkins";
 import { countNoteTasks, toggleAllNoteTasks } from "@/lib/noteTasks";
 import type { DrawerCard } from "@/types/card";
 
@@ -81,6 +88,30 @@ export function StickerCanvasApp() {
   const [collapsed, setCollapsed] = useState(false);
   const [isGhost, setIsGhost] = useState(false);
   const [exportFeedback, setExportFeedback] = useState<string | null>(null);
+  const [drawerSkin, setDrawerSkin] = useState<DrawerSkinId>(() =>
+    loadCachedDrawerSkin(),
+  );
+
+  useEffect(() => {
+    void ipcGetDrawerSkin()
+      .then((skin) => {
+        const normalized = normalizeDrawerSkin(skin);
+        setDrawerSkin(normalized);
+        cacheDrawerSkin(normalized);
+      })
+      .catch(() => {});
+    let unlisten: (() => void) | null = null;
+    void onTauriEvent<string>("sidetray://skin-changed", (raw) => {
+      const normalized = normalizeDrawerSkin(raw);
+      setDrawerSkin(normalized);
+      cacheDrawerSkin(normalized);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
 
   const cardRef = useRef<DrawerCard | null>(null);
   cardRef.current = card;
@@ -599,8 +630,9 @@ export function StickerCanvasApp() {
     const imageSrc = cardImageSrc(card.payload);
     return (
       <div
+        data-drawer-skin={drawerSkin}
         onPointerDown={handleStartDrag}
-        className="group/win relative h-screen w-screen cursor-grab overflow-hidden border-[4px] border-[#b89f7d]/92 bg-stone-900/18 shadow-[0_6px_18px_rgba(32,22,12,0.28)] select-none active:cursor-grabbing"
+        className="desktop-sticker-image group/win relative h-screen w-screen cursor-grab overflow-hidden border-[4px] border-[#b89f7d]/92 bg-stone-900/18 shadow-[0_6px_18px_rgba(32,22,12,0.28)] select-none active:cursor-grabbing"
       >
         {IMAGE_CORNER_HANDLES.map((h) => (
           <div
@@ -636,6 +668,7 @@ export function StickerCanvasApp() {
 
   return (
     <div
+      data-drawer-skin={drawerSkin}
       onPointerEnter={() => {
         if (isGhostRef.current) return;
         isHoveredRef.current = true;
@@ -657,7 +690,7 @@ export function StickerCanvasApp() {
         }
       }}
       style={{ opacity: isGhost ? 0.3 : 1 }}
-      className="group/win relative flex h-screen w-screen flex-col overflow-hidden border border-[#d6c5ad] bg-[#fffdf7] text-stone-800 shadow-[0_8px_24px_rgba(52,38,22,0.22)] transition-opacity duration-500 ease-out select-none"
+      className="desktop-sticker-note group/win relative flex h-screen w-screen flex-col overflow-hidden border border-[#d6c5ad] bg-[#fffdf7] text-stone-800 shadow-[0_8px_24px_rgba(52,38,22,0.22)] transition-opacity duration-500 ease-out select-none"
     >
       {/* Native 8-direction resize handles (disabled while rolled up to 38px bar) */}
       {!collapsed &&
@@ -676,7 +709,7 @@ export function StickerCanvasApp() {
       {/* Minimalist 1-click header bar (drag anywhere on header to move; double-click title to rename) */}
       <header
         onPointerDown={handleStartDrag}
-        className="flex h-[36px] shrink-0 cursor-grab items-center justify-between gap-1.5 border-b border-[#e8dcc9] bg-gradient-to-b from-[#f7efe0] to-[#f1e5d2] px-2.5 active:cursor-grabbing"
+        className="desktop-sticker-header flex h-[36px] shrink-0 cursor-grab items-center justify-between gap-1.5 border-b border-[#e8dcc9] bg-gradient-to-b from-[#f7efe0] to-[#f1e5d2] px-2.5 active:cursor-grabbing"
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <GripHorizontal className="h-3.5 w-3.5 shrink-0 text-[#9c8465]" />
@@ -701,7 +734,7 @@ export function StickerCanvasApp() {
                 setEditingTitle(true);
               }}
               title="按住拖动窗口，双击修改标题"
-              className="min-w-0 flex-1 truncate text-xs font-semibold text-stone-800"
+              className="desktop-sticker-title min-w-0 flex-1 truncate text-xs font-semibold text-stone-800"
             >
               {card.title}
             </span>

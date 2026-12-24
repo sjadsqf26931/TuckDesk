@@ -161,7 +161,7 @@ impl AppState {
                         .as_deref()
                         .map(|s| s.starts_with("data:"))
                         .unwrap_or(false);
-                    if has_inline_b64 && blobs.resolve(blob_hash, "png").exists() {
+                    if has_inline_b64 && blobs.resolve_any(blob_hash).is_some() {
                         *preview_data_url = None;
                         let _ = db.upsert_card(&card);
                     }
@@ -1452,7 +1452,9 @@ async fn start_card_outbound_drag(
             let storage = state.storage.lock().map_err(|e| e.to_string())?;
             storage
                 .blobs
-                .resolve(&blob_hash, "png")
+                .resolve_any(&blob_hash)
+                .map(|(p, _)| p)
+                .unwrap_or_else(|| storage.blobs.resolve(&blob_hash, "png"))
                 .to_string_lossy()
                 .to_string()
         }
@@ -3018,6 +3020,48 @@ fn set_auto_open_on_stash(state: State<'_, AppState>, enabled: bool) -> Result<b
     Ok(enabled)
 }
 
+fn normalize_drawer_skin_id(raw: &str) -> &'static str {
+    match raw {
+        "walnut" => "walnut",
+        "steel" => "steel",
+        "library" => "library",
+        "cream" => "cream",
+        "cyberpunk" => "cyberpunk",
+        "liquid" => "liquid",
+        "abstract" => "abstract",
+        "carved" => "carved",
+        _ => "oak",
+    }
+}
+
+#[tauri::command]
+fn get_drawer_skin(state: State<'_, AppState>) -> String {
+    let raw = state
+        .db
+        .lock()
+        .ok()
+        .and_then(|db| db.get_setting("drawer_skin"))
+        .unwrap_or_else(|| "oak".to_string());
+    normalize_drawer_skin_id(&raw).to_string()
+}
+
+#[tauri::command]
+fn set_drawer_skin(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    skin: String,
+) -> Result<String, String> {
+    let valid = normalize_drawer_skin_id(&skin).to_string();
+    state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .set_setting("drawer_skin", &valid)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("sidetray://skin-changed", &valid);
+    Ok(valid)
+}
+
 #[tauri::command]
 fn sync_sticker_hit_rects(
     state: State<'_, AppState>,
@@ -3122,7 +3166,7 @@ async fn copy_card_image_to_clipboard(
             .storage
             .lock()
             .ok()
-            .map(|s| s.blobs.resolve(&hash, "png"));
+            .and_then(|s| s.blobs.resolve_any(&hash).map(|(p, _)| p));
         if let Some(p) = blob_path {
             if let Ok(bytes) = std::fs::read(&p) {
                 png_bytes = Some(bytes);
@@ -3400,8 +3444,14 @@ pub fn run() {
                         .unwrap()
                 };
 
-                // Strict validation: ^[0-9a-f]{64}\.png$
-                let Some(hash) = raw_path.strip_suffix(".png") else {
+                // Strict validation: ^[0-9a-f]{64}\.(png|gif|webp|jpg|jpeg)$
+                let hash = raw_path
+                    .strip_suffix(".png")
+                    .or_else(|| raw_path.strip_suffix(".gif"))
+                    .or_else(|| raw_path.strip_suffix(".webp"))
+                    .or_else(|| raw_path.strip_suffix(".jpg"))
+                    .or_else(|| raw_path.strip_suffix(".jpeg"));
+                let Some(hash) = hash else {
                     responder.respond(not_found());
                     return;
                 };
@@ -3414,20 +3464,25 @@ pub fn run() {
                     return;
                 }
 
-                let file_path = {
+                let resolved = {
                     let state = app_handle.state::<AppState>();
                     let Ok(storage) = state.storage.lock() else {
                         responder.respond(not_found());
                         return;
                     };
-                    storage.blobs.resolve(hash, "png")
+                    storage.blobs.resolve_any(hash)
+                };
+
+                let Some((file_path, mime_type)) = resolved else {
+                    responder.respond(not_found());
+                    return;
                 };
 
                 match std::fs::read(&file_path) {
                     Ok(bytes) => {
                         let resp = tauri::http::Response::builder()
                             .status(200)
-                            .header("Content-Type", "image/png")
+                            .header("Content-Type", mime_type)
                             .header("Cache-Control", "public, max-age=31536000, immutable")
                             .body(bytes)
                             .unwrap_or_else(|_| not_found());
@@ -3853,6 +3908,8 @@ pub fn run() {
             set_auto_start,
             get_auto_open_on_stash,
             set_auto_open_on_stash,
+            get_drawer_skin,
+            set_drawer_skin,
             get_onboarding_state,
             set_onboarding_state,
             reset_onboarding_state,

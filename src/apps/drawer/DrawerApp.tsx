@@ -8,6 +8,7 @@ import {
   BellRing,
   BookOpen,
   CalendarDays,
+  Check,
   FilePlus2,
   FileText,
   FolderOpen,
@@ -17,6 +18,7 @@ import {
   LayoutGrid,
   Leaf,
   ListTodo,
+  Palette,
   PanelLeft,
   PanelRight,
   Plus,
@@ -40,6 +42,7 @@ import {
   ipcExportNoteFile,
   ipcGetAutoOpenOnStash,
   ipcGetAutoStart,
+  ipcGetDrawerSkin,
   ipcGetEcoSettings,
   ipcGetRuntimeInfo,
   ipcGetShortcuts,
@@ -60,6 +63,7 @@ import {
   ipcSetBgEcoEnabled,
   ipcSetCardDragging,
   ipcSetDockSide,
+  ipcSetDrawerSkin,
   ipcSetManualSilent,
   ipcSetShortcutsPaused,
   ipcStartCardOutboundDrag,
@@ -68,6 +72,7 @@ import {
   ipcUpdateShortcuts,
   isTauriRuntime,
   onTauriEvent,
+  type DrawerSkinId,
   type EcoSettings,
   type ShortcutConfig,
 } from "@/lib/ipc";
@@ -80,6 +85,13 @@ import {
 } from "@/lib/itemAdapter";
 import type { DrawerCard, DrawerFilter, EdgeSide } from "@/types/card";
 import { ElasticOrb } from "./ElasticOrb";
+import { DrawerPullHandle } from "./DrawerPullHandle";
+import {
+  cacheDrawerSkin,
+  DRAWER_SKINS,
+  loadCachedDrawerSkin,
+  normalizeDrawerSkin,
+} from "@/lib/drawerSkins";
 import {
   DateHeatmapPopover,
   formatCompactDate,
@@ -220,6 +232,9 @@ export function DrawerApp() {
   const [dateFilter, setDateFilter] = useState<DateFilterMode>("today");
   const [nearReleaseEdge, setNearReleaseEdge] = useState(false);
   const [isPullingKnob, setIsPullingKnob] = useState(false);
+  const [drawerSkin, setDrawerSkin] = useState<DrawerSkinId>(() =>
+    loadCachedDrawerSkin(),
+  );
   const [isFloorSwiping, setIsFloorSwiping] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -358,6 +373,17 @@ export function DrawerApp() {
       }
     };
   }, [updateOnboarding]);
+
+  // Hydrate persisted drawer skin from SQLite on mount
+  useEffect(() => {
+    void ipcGetDrawerSkin()
+      .then((skin) => {
+        const normalized = normalizeDrawerSkin(skin);
+        setDrawerSkin(normalized);
+        cacheDrawerSkin(normalized);
+      })
+      .catch(() => {});
+  }, []);
 
   // Stage 1 interactive drop detection & Stage 2 contextual on-demand hints
   useEffect(() => {
@@ -953,6 +979,26 @@ export function DrawerApp() {
     }
   };
 
+  const handleSelectDrawerSkin = useCallback(
+    async (skin: DrawerSkinId) => {
+      setDrawerSkin(skin);
+      cacheDrawerSkin(skin);
+      try {
+        const saved = await ipcSetDrawerSkin(skin);
+        const normalized = normalizeDrawerSkin(saved);
+        setDrawerSkin(normalized);
+        cacheDrawerSkin(normalized);
+        const meta = DRAWER_SKINS.find((s) => s.id === normalized);
+        if (meta) {
+          showCopyToast(`已切换抽屉皮肤：${meta.name}`);
+        }
+      } catch (err) {
+        showCopyToast(`保存皮肤失败：${String(err)}`);
+      }
+    },
+    [showCopyToast],
+  );
+
   const handleSwitchSide = async (next: EdgeSide) => {
     const confirmed = await ipcSetDockSide(next);
     setSide(confirmed);
@@ -1389,33 +1435,26 @@ export function DrawerApp() {
             if (dropped.length > 0) addDroppedFiles(dropped);
           })();
         }}
+        data-drawer-skin={drawerSkin}
         className={`relative flex h-full w-full bg-transparent select-none ${
           isPullingKnob ? "cursor-grabbing" : ""
         }`}
       >
-        {/* 1. Exterior Cast-Iron Round Knob protruding OUTSIDE the cabinet front faceplate — pullable to resize 1/3..2/3 */}
+        {/* 1. Exterior Signature Physical Pull Handle protruding OUTSIDE the cabinet front faceplate */}
         <div
-          className={`pointer-events-none relative flex w-6 shrink-0 items-center bg-transparent ${
+          className={`pointer-events-none relative flex w-7 shrink-0 items-center bg-transparent ${
             isRight ? "order-1 justify-end" : "order-3 justify-start"
           }`}
         >
-          <div
+          <DrawerPullHandle
+            skin={drawerSkin}
+            isRight={isRight}
+            isPulling={isPullingKnob}
+            nearEdge={nearReleaseEdge}
             onPointerDown={handleKnobPointerDown}
             onPointerMove={handleKnobPointerMove}
             onPointerUp={handleKnobPointerUp}
-            onPointerCancel={handleKnobPointerUp}
-            title="按住拖动可调节抽屉拉出长度（1/3 ~ 2/3 屏）"
-            className={`pointer-events-auto flex items-center py-3 transition-transform duration-150 ${
-              isPullingKnob ? "cursor-grabbing" : "cursor-grab"
-            } ${
-              isRight ? "flex-row pl-1" : "flex-row-reverse pr-1"
-            } ${isPullingKnob || nearReleaseEdge ? "scale-115" : "hover:scale-105"}`}
-          >
-            {/* Round black knob head */}
-            <div className="real-knob-head h-5 w-4 rounded-full" />
-            {/* Short metal stem connecting knob to the wooden front plate */}
-            <div className="real-knob-stem -mx-0.5 h-2.5 w-2.5" />
-          </div>
+          />
         </div>
 
         {/* 2. Full-Height Solid Wood Front Faceplate (100% screen height, overhangs drawer box by 30px top & bottom) */}
@@ -1438,10 +1477,10 @@ export function DrawerApp() {
               isDragOver ? "ring-2 ring-inset ring-amber-500" : ""
             }`}
           >
-            {/* Top Solid Oak Side Wall */}
+            {/* Top Solid Drawer Side Wall */}
             <div className="real-wood-wall-top relative h-4 w-full shrink-0">
-              <span className="absolute top-1 left-4 h-1.5 w-1.5 rounded-full bg-gradient-to-br from-stone-200 to-stone-600 shadow-inner" />
-              <span className="absolute top-1 left-8 h-1.5 w-1.5 rounded-full bg-gradient-to-br from-stone-200 to-stone-600 shadow-inner" />
+              <span className="drawer-screw absolute top-1 left-4 h-1.5 w-1.5 rounded-full shadow-inner" />
+              <span className="drawer-screw absolute top-1 left-8 h-1.5 w-1.5 rounded-full shadow-inner" />
             </div>
 
             {/* Birch Plywood Interior Floor */}
@@ -1699,10 +1738,10 @@ export function DrawerApp() {
               </div>
             </main>
 
-            {/* Bottom Solid Oak Side Wall */}
+            {/* Bottom Solid Drawer Side Wall */}
             <div className="real-wood-wall-bottom relative h-4 w-full shrink-0">
-              <span className="absolute bottom-1 left-4 h-1.5 w-1.5 rounded-full bg-gradient-to-br from-stone-300 to-stone-700 shadow-inner" />
-              <span className="absolute bottom-1 left-8 h-1.5 w-1.5 rounded-full bg-gradient-to-br from-stone-300 to-stone-700 shadow-inner" />
+              <span className="drawer-screw absolute bottom-1 left-4 h-1.5 w-1.5 rounded-full shadow-inner" />
+              <span className="drawer-screw absolute bottom-1 left-8 h-1.5 w-1.5 rounded-full shadow-inner" />
             </div>
           </div>
         </div>
@@ -1815,6 +1854,66 @@ export function DrawerApp() {
                     <BookOpen className="h-3 w-3" />
                     帮助与快捷键
                   </button>
+                </div>
+              </div>
+
+              {/* Drawer Appearance Skins Switcher (9 skins in a single unified grid, synced to drawer & desktop) */}
+              <div className="rounded border border-[#e5d8c5] bg-[#faf5ec] p-2.5">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-stone-800">
+                    <Palette className="h-3.5 w-3.5 text-amber-800" />
+                    抽屉外观皮肤
+                  </span>
+                  <span className="text-[10px] text-stone-500">
+                    抽屉与桌面贴纸联动
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {DRAWER_SKINS.map((skin) => {
+                    const active = drawerSkin === skin.id;
+                    return (
+                      <button
+                        key={skin.id}
+                        type="button"
+                        onClick={() => void handleSelectDrawerSkin(skin.id)}
+                        title={`${skin.name} · ${skin.subtitle}（${skin.handleDesc}）`}
+                        className={`relative flex items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-all ${
+                          active
+                            ? "border-amber-700 bg-white ring-1 ring-amber-600/40 shadow-xs"
+                            : "border-[#e2d6c3] bg-white/75 hover:border-[#c8b292] hover:bg-white"
+                        }`}
+                      >
+                        {/* Mini physical drawer preview: handle + front plate + interior floor */}
+                        <div className="flex h-6 w-9 shrink-0 items-center">
+                          <span
+                            style={{ backgroundColor: skin.handleSwatch }}
+                            className="h-3 w-1 rounded-l-full shadow-xs"
+                          />
+                          <span
+                            style={{ background: skin.frontSwatch }}
+                            className="h-6 w-2 shrink-0 shadow-xs"
+                          />
+                          <span
+                            style={{ background: skin.floorSwatch }}
+                            className="h-4.5 flex-1 rounded-r-[2px] border border-black/10 shadow-inner"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[11px] font-semibold text-stone-800">
+                            {skin.name}
+                          </div>
+                          <div className="truncate text-[9.5px] text-stone-400">
+                            {skin.handleDesc}
+                          </div>
+                        </div>
+                        {active && (
+                          <span className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-700 text-white shadow-xs">
+                            <Check className="h-2 w-2 stroke-[3]" />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
