@@ -30,7 +30,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ v1.0.0 正式版をダウンロード（単一 exe・インストール不要）</strong></a>
+  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ v1.1.0 正式版をダウンロード（単一 exe・インストール不要）</strong></a>
 </p>
 
 <p>
@@ -86,13 +86,18 @@
 
 ## 📥 ダウンロード＆ビルド
 
-[**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) から `TuckDesk-v1.0.0-windows-x64.exe` をダウンロード（Windows 10/11 x64・インストール不要・`SHA256SUMS.txt` 付き）。
+[**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) から `TuckDesk-v1.1.0-windows-x64.exe` をダウンロード（Windows 10/11 x64・インストール不要・`SHA256SUMS.txt` 付き）。
 
 ```powershell
 pnpm install
 pnpm tauri dev
 pnpm build:portable
 ```
+
+## 🆕 v1.1.0 の更新
+
+- 🎨 **全テーマの文字コントラスト修正**：インダストリアルスチールやサイバーパンク 2077 など暗色テーマで、付箋のタスク入力欄と未完了タスクの文字が見づらかった問題を修正。ウォールナット・図書館・中国紅木透かし彫りなどでのデスクトップ付箋タイトル入力欄の可読性も改善。
+- 📦 **閉じた Box からダブルクリックで直接起動**：Box が閉じた状態でも、アプリ / ファイル / 画像 / 付箋の小アイコンをダブルクリックすれば、Box を開かずに直接起動・復元できます。
 
 ## 📈 Star History
 

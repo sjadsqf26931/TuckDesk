@@ -30,7 +30,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Download v1.0.0 Release (single-file exe, no install)</strong></a>
+  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Download v1.1.0 Release (single-file exe, no install)</strong></a>
 </p>
 
 <p>
@@ -146,7 +146,7 @@ All 9 themes synchronize the **drawer body, custom physical exterior pull handle
 
 ## 📥 Download & Use
 
-1. Download `TuckDesk-v1.0.0-windows-x64.exe` from [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest);
+1. Download `TuckDesk-v1.1.0-windows-x64.exe` from [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest);
 2. Double-click to run — no installation required; interactive 3-stage onboarding guides you on first launch;
 3. (Optional) verify integrity against `SHA256SUMS.txt`.
 
@@ -155,6 +155,11 @@ All 9 themes synchronize the **drawer body, custom physical exterior pull handle
 ---
 
 ## 🆕 Changelog
+
+### v1.1.0 — Skin Text Contrast Fixes & Closed-Box Double-Click Launch
+
+- 🎨 **All-skin text contrast fixes**: Fixed low-contrast note task inputs and unfinished task text on dark skins (e.g. Industrial Steel, Cyberpunk 2077), and improved desktop-sticker title input readability on Walnut, Library and Chinese Carved skins.
+- 📦 **Double-click to launch from a closed Box**: Double-click any app / file / image / note icon on a collapsed Box to open or restore it directly, without expanding the Box first.
 
 ### v1.0.0 — Official Release · Box Spatial Organizer
 

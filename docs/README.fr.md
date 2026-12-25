@@ -30,7 +30,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Télécharger v1.0.0 (exe unique, sans installation)</strong></a>
+  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Télécharger v1.1.0 (exe unique, sans installation)</strong></a>
 </p>
 
 <p>
@@ -86,13 +86,18 @@ Regroupez fenêtres, fichiers, captures et notes d'un même projet comme des dos
 
 ## 📥 Téléchargement & compilation
 
-Téléchargez `TuckDesk-v1.0.0-windows-x64.exe` sur [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) (Windows 10/11 x64, portable, avec `SHA256SUMS.txt`).
+Téléchargez `TuckDesk-v1.1.0-windows-x64.exe` sur [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) (Windows 10/11 x64, portable, avec `SHA256SUMS.txt`).
 
 ```powershell
 pnpm install
 pnpm tauri dev
 pnpm build:portable
 ```
+
+## 🆕 Nouveautés v1.1.0
+
+- 🎨 **Contraste du texte sur tous les thèmes** : correction du faible contraste des champs de tâches et des tâches inachevées sur les thèmes sombres (acier industriel, Cyberpunk 2077), et meilleure lisibilité des titres d'autocollants sur les thèmes Noyer, Bibliothèque et Bois sculpté chinois.
+- 📦 **Double-clic depuis une Box fermée** : double-cliquez sur l'icône d'une app / d'un fichier / d'une image / d'une note d'une Box repliée pour l'ouvrir ou la restaurer directement, sans déplier la Box.
 
 ## 📈 Star History
 

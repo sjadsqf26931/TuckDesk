@@ -30,7 +30,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ 下载 v1.0.0 正式版（单文件 exe，免安装）</strong></a>
+  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ 下载 v1.1.0 正式版（单文件 exe，免安装）</strong></a>
 </p>
 
 <p>
@@ -146,7 +146,7 @@
 
 ## 📥 下载与使用
 
-1. 前往 [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) 下载最新正式版 `TuckDesk-v1.0.0-windows-x64.exe`；
+1. 前往 [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) 下载最新正式版 `TuckDesk-v1.1.0-windows-x64.exe`；
 2. 双击运行——无需安装，首次启动提供三阶段交互式新手引导；
 3. （可选）对照同页 `SHA256SUMS.txt` 校验文件哈希。
 
@@ -155,6 +155,11 @@
 ---
 
 ## 🆕 更新日志
+
+### v1.1.0 — 全主题文字对比度修复 & Box 双击直达
+
+- 🎨 **全主题文字对比度修复**：修复工业冷轧钢、赛博朋克等深色主题下便签任务输入框与未完成任务文字对比度过低的问题，同步优化胡桃木、古籍书房、中国镂雕等皮肤的桌面贴纸标题输入框可读性。
+- 📦 **Box 未打开状态双击直达**：Box 收起状态下双击任意应用 / 文件 / 图片 / 便签小图标，即可直接打开或还原对应项目，无需先展开 Box。
 
 ### v1.0.0 — 正式版 · Box（盒子）空间收纳系统
 

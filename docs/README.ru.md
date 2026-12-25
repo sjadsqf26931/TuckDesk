@@ -30,7 +30,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Скачать релиз v1.0.0 (один exe, без установки)</strong></a>
+  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Скачать релиз v1.1.0 (один exe, без установки)</strong></a>
 </p>
 
 <p>
@@ -86,13 +86,18 @@
 
 ## 📥 Скачивание и сборка
 
-Скачайте `TuckDesk-v1.0.0-windows-x64.exe` в [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) (Windows 10/11 x64, без установки, с `SHA256SUMS.txt`).
+Скачайте `TuckDesk-v1.1.0-windows-x64.exe` в [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) (Windows 10/11 x64, без установки, с `SHA256SUMS.txt`).
 
 ```powershell
 pnpm install
 pnpm tauri dev
 pnpm build:portable
 ```
+
+## 🆕 Что нового в v1.1.0
+
+- 🎨 **Контраст текста во всех темах**: исправлен низкий контраст полей ввода задач и незавершённых задач в тёмных темах (например, «Холоднокатаная сталь» и Cyberpunk 2077), улучшена читаемость заголовков стикеров в темах «Орех», «Библиотека» и «Китайская резьба».
+- 📦 **Запуск двойным кликом из закрытого Box**: двойной клик по иконке приложения / файла / изображения / заметки на свёрнутом Box открывает или восстанавливает элемент напрямую, без раскрытия Box.
 
 ## 📈 Star History
 

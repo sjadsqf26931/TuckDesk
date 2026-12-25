@@ -30,7 +30,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Baixar v1.0.0 (exe único, portátil)</strong></a>
+  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ Baixar v1.1.0 (exe único, portátil)</strong></a>
 </p>
 
 <p>
@@ -86,13 +86,18 @@ Agrupe janelas, arquivos, capturas e notas da mesma tarefa como pastas no celula
 
 ## 📥 Download e compilação
 
-Baixe `TuckDesk-v1.0.0-windows-x64.exe` em [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) (Windows 10/11 x64, portátil, com `SHA256SUMS.txt`).
+Baixe `TuckDesk-v1.1.0-windows-x64.exe` em [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) (Windows 10/11 x64, portátil, com `SHA256SUMS.txt`).
 
 ```powershell
 pnpm install
 pnpm tauri dev
 pnpm build:portable
 ```
+
+## 🆕 Novidades na v1.1.0
+
+- 🎨 **Contraste de texto em todos os temas**: corrigido o baixo contraste dos campos de tarefas e das tarefas inacabadas em temas escuros (ex.: Aço industrial e Cyberpunk 2077) e melhorada a legibilidade dos títulos de adesivos nos temas Nogueira, Biblioteca e Madeira entalhada chinesa.
+- 📦 **Clique duplo a partir de uma Caixa fechada**: clique duas vezes em qualquer ícone de app / arquivo / imagem / nota de uma Caixa recolhida para abrir ou restaurar o item diretamente, sem expandir a Caixa.
 
 ## 📈 Star History
 

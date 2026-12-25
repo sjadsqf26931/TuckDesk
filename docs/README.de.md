@@ -30,7 +30,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ v1.0.0 herunterladen (Einzeldatei-EXE, portabel)</strong></a>
+  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ v1.1.0 herunterladen (Einzeldatei-EXE, portabel)</strong></a>
 </p>
 
 <p>
@@ -86,13 +86,18 @@ Fassen Sie zusammengehörige Fenster, Dateien, Screenshots und Notizen wie Ordne
 
 ## 📥 Download & Build
 
-Laden Sie `TuckDesk-v1.0.0-windows-x64.exe` unter [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) herunter (Windows 10/11 x64, portabel, inkl. `SHA256SUMS.txt`).
+Laden Sie `TuckDesk-v1.1.0-windows-x64.exe` unter [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) herunter (Windows 10/11 x64, portabel, inkl. `SHA256SUMS.txt`).
 
 ```powershell
 pnpm install
 pnpm tauri dev
 pnpm build:portable
 ```
+
+## 🆕 Neu in v1.1.0
+
+- 🎨 **Textkontrast in allen Skins**: Niedriger Kontrast bei Aufgaben-Eingabefeldern und offenen Aufgaben in dunklen Skins (z. B. Industriestahl, Cyberpunk 2077) behoben; Titel-Eingabefelder von Desktop-Stickern in den Skins Walnuss, Bibliothek und Chinesisches Schnitzwerk besser lesbar.
+- 📦 **Doppelklick-Start aus geschlossener Box**: Doppelklick auf ein App- / Datei- / Bild- / Notiz-Symbol einer eingeklappten Box öffnet oder stellt das Element direkt wieder her, ohne die Box erst zu öffnen.
 
 ## 📈 Star History
 

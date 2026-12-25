@@ -30,7 +30,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ 下載 v1.0.0 正式版（單檔 exe，免安裝）</strong></a>
+  <a href="https://github.com/sjadsqf26931/TuckDesk/releases/latest"><strong>⬇️ 下載 v1.1.0 正式版（單檔 exe，免安裝）</strong></a>
 </p>
 
 <p>
@@ -89,13 +89,18 @@
 
 ## 📥 下載與建置
 
-前往 [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) 下載 `TuckDesk-v1.0.0-windows-x64.exe`（Windows 10/11 x64，免安裝，附 `SHA256SUMS.txt`）。
+前往 [**Releases**](https://github.com/sjadsqf26931/TuckDesk/releases/latest) 下載 `TuckDesk-v1.1.0-windows-x64.exe`（Windows 10/11 x64，免安裝，附 `SHA256SUMS.txt`）。
 
 ```powershell
 pnpm install
 pnpm tauri dev
 pnpm build:portable
 ```
+
+## 🆕 v1.1.0 更新
+
+- 🎨 **全主題文字對比度修復**：修復工業冷軋鋼、賽博朋克等深色主題下便籤任務輸入框與未完成任務文字對比度過低，同步優化胡桃木、古籍書房、中國鏤雕等皮膚的桌面貼紙標題輸入框可讀性。
+- 📦 **Box 未開啟狀態雙擊直達**：Box 收起時雙擊任意應用 / 檔案 / 圖片 / 便籤小圖示，即可直接開啟或還原對應項目，無需先展開 Box。
 
 ## 📈 Star History
 
